@@ -60,7 +60,12 @@ PG_CONFIG = {
     "port": int(os.environ.get("PG_PORT", 5432)),
 }
 
-pg_pool = psycopg2.pool.ThreadedConnectionPool(minconn=2, maxconn=25, **PG_CONFIG)
+_db_url = os.environ.get('NEON_DATABASE_URL') or os.environ.get('DATABASE_URL')
+if _db_url:
+    _db_url = _db_url.replace('&channel_binding=require', '')
+    pg_pool = psycopg2.pool.ThreadedConnectionPool(minconn=1, maxconn=15, dsn=_db_url)
+else:
+    pg_pool = psycopg2.pool.ThreadedConnectionPool(minconn=2, maxconn=25, **PG_CONFIG)
 
 INCLUIR_PLACAS = False
 FILTRO_VIN = "1=1" if INCLUIR_PLACAS else "LENGTH(vin) = 17"
