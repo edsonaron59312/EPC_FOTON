@@ -1,0 +1,1890 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FOTON EPC Enterprise | Electronic Parts Catalog</title>
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --bg-canvas: #090b10;
+            --bg-surface: #10131d;
+            --bg-elevated: #171b29;
+            --bg-card: #1e2335;
+            --border-subtle: #23283c;
+            --border-strong: #323955;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --amber-500: #f59e0b;
+            --amber-400: #fbbf24;
+            --blue-500: #3b82f6;
+            --emerald-500: #10b981;
+            --rose-500: #f43f5e;
+            --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { background: var(--bg-canvas); color: var(--text-primary); font-family: var(--font-sans); height: 100vh; display: flex; flex-direction: column; overflow: hidden; -webkit-font-smoothing: antialiased; }
+
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+        header.enterprise-header {
+            height: 48px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
+            display: flex; align-items: center; justify-content: space-between; padding: 0 16px; flex-shrink: 0; z-index: 50;
+        }
+        .brand-area { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 13px; text-transform: uppercase; }
+        .badge-system { font-family: var(--font-mono); font-size: 10px; background: rgba(16, 185, 129, 0.12); color: var(--emerald-500); border: 1px solid rgba(16, 185, 129, 0.3); padding: 2px 7px; border-radius: 12px; }
+
+        .app-layout { flex: 1; display: flex; min-height: 0; width: 100%; position: relative; }
+        .col-panel { display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--bg-surface); overflow: hidden; flex-shrink: 0; }
+        #col-vins { width: 310px; min-width: 220px; border-right: 1px solid var(--border-subtle); }
+        #col-central { flex: 2; min-width: 340px; background: var(--bg-canvas); }
+        #col-detalle { width: 480px; min-width: 320px; border-left: 1px solid var(--border-subtle); }
+
+        .panel-heading {
+            height: 38px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
+            font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;
+            color: var(--text-muted); border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); flex-shrink: 0;
+        }
+        .panel-scrollable { overflow-y: auto; flex: 1; min-height: 0; }
+
+        .drag-splitter { width: 4px; background: var(--bg-canvas); border-left: 1px solid var(--border-subtle); border-right: 1px solid var(--border-subtle); cursor: col-resize; flex-shrink: 0; z-index: 10; }
+        .drag-splitter:hover, .drag-splitter.dragging { background: var(--amber-500); }
+
+        .workspace-toolbar { padding: 12px 16px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 8px; }
+        .input-glass { width: 100%; background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: #fff; padding: 8px 12px; border-radius: 4px; font-size: 12px; outline: none; transition: 0.15s; }
+        .input-glass:focus { border-color: var(--amber-500); }
+
+        .workspace-tabs { height: 42px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; padding: 0 10px; gap: 4px; }
+        .tab-nav-btn { background: transparent; border: none; color: var(--text-muted); padding: 0 14px; height: 100%; font-size: 12px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.15s; }
+        .tab-nav-btn:hover { color: #fff; }
+        .tab-nav-btn.active { color: var(--amber-400); border-bottom-color: var(--amber-500); }
+
+        .breadcrumb-bar { height: 32px; padding: 0 16px; background: var(--bg-canvas); border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow-x: auto; }
+        .breadcrumb-tag { font-family: var(--font-mono); font-size: 9.5px; background: rgba(245, 158, 11, 0.15); color: var(--amber-400); padding: 1px 5px; border-radius: 3px; font-weight: 600; }
+
+        .view-pane { display: none; height: 100%; flex-direction: column; overflow-y: auto; padding: 12px; }
+        .view-pane.active { display: flex; }
+
+        .table-enterprise { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
+        .table-enterprise th { background: var(--bg-surface); color: var(--text-muted); font-size: 10px; text-transform: uppercase; padding: 8px 10px; border-bottom: 1px solid var(--border-subtle); position: sticky; top: 0; z-index: 2; }
+        .table-enterprise td { padding: 7px 10px; border-bottom: 1px solid var(--border-subtle); }
+        .table-enterprise tr:hover td { background: var(--bg-elevated); cursor: pointer; }
+        .table-enterprise tr.selected-bom-row td { background: var(--bg-card); border-left: 2px solid var(--amber-500); color: var(--amber-400); font-weight: 600; }
+
+        /* ÁRBOL EPC CENTRAL */
+        .tree-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 4px; cursor: pointer; font-size: 12px; user-select: none; }
+        .tree-row:hover { background: var(--bg-elevated); }
+        .tree-row.selected { background: var(--bg-card); color: var(--amber-400); }
+        .tree-caret { width: 12px; font-size: 10px; color: var(--text-muted); text-align: center; }
+        .tree-sublist { margin-left: 14px; border-left: 1px dashed var(--border-subtle); padding-left: 4px; display: none; }
+        .tree-sublist.open { display: block; }
+        
+        .tree-icon { font-size: 12px; }
+        .tree-type-pill { font-size: 9px; font-weight: 600; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; letter-spacing: 0.04em; }
+        .pill-rama { background: rgba(59, 130, 246, 0.15); color: #60a5fa; }
+        .pill-ensamble { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
+        .pill-pieza { background: rgba(148, 163, 184, 0.12); color: #94a3b8; }
+
+        /* JERARQUÍA LATERAL FOTON (5 NIVELES) */
+        .h-box { display: none; }
+        .h-item.open > .h-box { display: block; }
+
+        .h-btn {
+            width: 100%; border: none; background: transparent; text-align: left;
+            cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+            transition: background 0.15s ease; user-select: none;
+        }
+
+        /* Nivel 1: División */
+        .h-div-btn {
+            padding: 8px 10px; background: rgba(59, 130, 246, 0.08);
+            border-bottom: 1px solid var(--border-subtle); border-left: 3px solid #3b82f6;
+            color: #93c5fd; font-size: 11px; font-weight: 700; text-transform: uppercase;
+        }
+        .h-div-btn:hover { background: rgba(59, 130, 246, 0.18); }
+
+        /* Nivel 2: Marca */
+        .h-marca-btn {
+            padding: 7px 10px 7px 18px; color: #f8fafc; font-size: 11.5px;
+            font-weight: 700; border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+        }
+        .h-marca-btn:hover { background: var(--bg-elevated); color: var(--amber-400); }
+
+        /* Nivel 3: Sub-marca */
+        .h-submarca-btn {
+            padding: 6px 10px 6px 26px; color: #fbbf24; font-size: 11px;
+            font-weight: 600; border-bottom: 1px solid rgba(255, 255, 255, 0.02);
+        }
+        .h-submarca-btn:hover { background: var(--bg-elevated); }
+
+        /* Nivel 4: ID Producto y Modelo BJ */
+        .h-prod-btn {
+            padding: 5px 10px 5px 34px; color: #94a3b8; font-family: var(--font-mono);
+            font-size: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.02);
+        }
+        .h-prod-btn:hover { background: var(--bg-elevated); color: #fff; }
+
+        /* Nivel 5: VIN / Chasis */
+        .h-vin-row {
+            padding: 4px 10px 4px 44px; cursor: pointer; font-family: var(--font-mono);
+            font-size: 11px; color: #64748b; display: flex; justify-content: space-between;
+        }
+        .h-vin-row:hover { background: var(--bg-elevated); color: #fff; }
+        .h-vin-row.active {
+            background: var(--bg-card); color: var(--amber-400); font-weight: 700;
+            border-left: 2px solid var(--amber-500);
+        }
+
+        .h-caret { width: 12px; font-size: 10px; color: var(--text-muted); text-align: center; }
+
+        /* FICHA DE DETALLE */
+        .part-card-hero { padding: 16px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
+        .part-oem-code { font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: var(--amber-400); }
+        .callout-badge { display: inline-block; background: var(--amber-500); color: #000; font-weight: 700; font-family: var(--font-mono); padding: 2px 7px; border-radius: 4px; font-size: 11px; }
+
+        .btn-action-primary { background: var(--amber-500); color: #000; font-weight: 700; border: none; padding: 7px 12px; border-radius: 4px; cursor: pointer; font-size: 11.5px; }
+        .btn-action-primary:hover { background: var(--amber-400); }
+        .btn-copy { background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--text-muted); padding: 3px 6px; border-radius: 3px; font-size: 11px; cursor: pointer; }
+        .btn-copy:hover { color: #fff; border-color: var(--text-muted); }
+
+        /* GALERÍA DE FOTOS */
+        .photo-gallery-box { padding: 14px 16px; border-bottom: 1px solid var(--border-subtle); }
+        .photo-main-frame {
+            width: 100%; height: 240px; background: #000; border-radius: 6px; border: 1px solid var(--border-subtle);
+            display: flex; align-items: center; justify-content: center; cursor: pointer; overflow: hidden; position: relative;
+        }
+        .photo-main-frame img { max-width: 100%; max-height: 100%; object-fit: contain; }
+        .photo-carousel { display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; padding-bottom: 4px; }
+        .photo-thumb {
+            width: 52px; height: 52px; background: #000; border: 1px solid var(--border-subtle); border-radius: 4px;
+            flex-shrink: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; overflow: hidden;
+        }
+        .photo-thumb.active { border-color: var(--amber-500); }
+        .photo-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
+        /* MODAL C3D VECTORIAL */
+        #modal-c3d { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.88); z-index: 10000; backdrop-filter: blur(6px); align-items: center; justify-content: center; }
+        #modal-c3d.active { display: flex; }
+        .modal-c3d-window { width: 95vw; height: 92vh; background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
+        .modal-c3d-top { height: 48px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle); padding: 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+        .modal-c3d-body { flex: 1; display: flex; min-height: 0; }
+        
+        .sheet-selector-wrap { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); }
+        .sheet-select { background: var(--bg-card); color: #fff; border: 1px solid var(--border-strong); padding: 6px 12px; border-radius: 4px; font-size: 12px; font-family: var(--font-sans); outline: none; }
+        .sheet-select:focus { border-color: var(--amber-500); }
+
+        .modal-svg-pane {
+            flex: 1.5; background: #ffffff; display: flex; align-items: center; justify-content: center;
+            overflow: hidden; position: relative; cursor: grab; user-select: none;
+        }
+        .modal-svg-pane:active { cursor: grabbing; }
+        .modal-svg-pane svg { width: 100%; height: 100%; transition: transform 0.05s ease-out; }
+        
+        .svg-zoom-controls {
+            position: absolute; bottom: 16px; left: 16px; display: flex; gap: 6px; background: rgba(16, 19, 29, 0.85);
+            padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border-strong); z-index: 20;
+        }
+        .svg-zoom-controls button {
+            background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: #fff;
+            width: 28px; height: 28px; border-radius: 4px; cursor: pointer; font-weight: bold;
+        }
+        .svg-zoom-controls button:hover { background: var(--amber-500); color: #000; }
+        .modal-bom-pane { flex: 1; border-left: 1px solid var(--border-subtle); display: flex; flex-direction: column; background: var(--bg-surface); }
+
+        .svg-callout-highlight {
+            fill: #f59e0b !important;
+            stroke: #b45309 !important;
+            stroke-width: 1.5px !important;
+            font-weight: 900 !important;
+        }
+
+        #lightbox-modal {
+            display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.94);
+            backdrop-filter: blur(8px); z-index: 20000; align-items: center; justify-content: center; flex-direction: column;
+        }
+        #lightbox-modal.active { display: flex; }
+        #lightbox-img { max-width: 90vw; max-height: 85vh; object-fit: contain; border-radius: 6px; }
+        .lightbox-close { position: absolute; top: 20px; right: 25px; color: #fff; font-size: 32px; cursor: pointer; background: none; border: none; }
+
+        /* ASISTENTE GEMINI FLOTANTE */
+        #agente-launcher {
+            position: fixed; bottom: 20px; right: 20px; background: linear-gradient(135deg, var(--amber-500), #d97706);
+            color: #000; font-weight: 700; font-size: 13px; padding: 10px 18px; border-radius: 30px; border: none;
+            box-shadow: 0 8px 24px rgba(245, 158, 11, 0.35); cursor: pointer; display: flex; align-items: center; gap: 8px; z-index: 999;
+        }
+        #agente-panel {
+            position: fixed; bottom: 75px; right: 20px; width: 440px; height: 580px; background: var(--bg-surface);
+            border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 16px 40px rgba(0,0,0,0.8);
+            display: none; flex-direction: column; overflow: hidden; z-index: 1000;
+        }
+        #agente-panel.open { display: flex; }
+        .agente-topbar { height: 44px; background: var(--bg-elevated); border-bottom: 1px solid var(--border-subtle); padding: 0 14px; display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; color: #fff; }
+        .agente-body { flex: 1; padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; font-size: 12.5px; }
+        .msg-bubble { padding: 10px 14px; border-radius: 8px; max-width: 90%; line-height: 1.5; white-space: pre-wrap; }
+        .msg-bubble.user { background: var(--blue-500); color: #fff; align-self: flex-end; }
+        .msg-bubble.bot { background: var(--bg-card); border: 1px solid var(--border-subtle); color: var(--text-primary); align-self: flex-start; }
+        .chip-oem { display: inline-flex; align-items: center; gap: 4px; background: var(--bg-surface); border: 1px solid var(--border-strong); color: var(--amber-400); font-family: var(--font-mono); font-size: 11px; padding: 3px 8px; border-radius: 4px; margin: 4px 4px 0 0; cursor: pointer; }
+        .agente-footer { padding: 10px; background: var(--bg-elevated); border-top: 1px solid var(--border-subtle); display: flex; gap: 8px; }
+        .agente-footer input { flex: 1; background: var(--bg-surface); border: 1px solid var(--border-subtle); color: #fff; padding: 8px 12px; border-radius: 4px; font-size: 12px; outline: none; }
+        .agente-footer button { background: var(--amber-500); border: none; color: #000; font-weight: 700; padding: 0 14px; border-radius: 4px; cursor: pointer; }
+
+        .placeholder-box { padding: 40px 20px; text-align: center; color: var(--text-muted); font-size: 13px; }
+    </style>
+</head>
+<body>
+
+    <header class="enterprise-header">
+        <div class="brand-area">
+            <span>FOTON EPC Enterprise</span>
+            <span class="badge-system">PostgreSQL 18 · Engine Ready</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 16px; font-size: 12px; color: var(--text-secondary);">
+            <div>Vehículo Activo: <strong id="chip-vin-activo" style="color: var(--amber-400); font-family: var(--font-mono);">NINGUNO</strong></div>
+            <button class="btn-action-primary" onclick="toggleModalCotizacion()" style="display:flex; align-items:center; gap:6px; padding:5px 10px;">
+                🛒 Lista de Pedido (<span id="badge-cotizacion-count">0</span>)
+            </button>
+        </div>
+    </header>
+
+    <div class="app-layout">
+        <!-- BARRA LATERAL: FLOTA DE VINS JERÁRQUICA -->
+        <aside class="col-panel" id="col-vins">
+            <div class="panel-heading">
+                <span>Flota FOTON</span>
+                <span id="total-vins-count" style="font-family: var(--font-mono);">0</span>
+            </div>
+            <div style="padding: 8px 12px; border-bottom: 1px solid var(--border-subtle);">
+                <input type="text" id="filtro-vehiculo" class="input-glass" placeholder="Filtrar VIN, marca, modelo...">
+            </div>
+            <div class="panel-scrollable" id="lista-vins">
+                <div class="placeholder-box">Cargando flota jerárquica...</div>
+            </div>
+        </aside>
+
+        <div class="drag-splitter" id="splitter-1"></div>
+
+        <!-- ÁREA CENTRAL DE TRABAJO -->
+        <main class="col-panel" id="col-central">
+            <div class="workspace-toolbar">
+                <input type="text" id="buscador" class="input-glass" placeholder="Buscar pieza por código OEM, nombre o VIN...">
+                <div style="display: flex; gap: 6px; overflow-x: auto;" id="recent-vins-wrap"></div>
+            </div>
+
+            <!-- Pestañas Principales -->
+            <div class="workspace-tabs">
+                <button class="tab-nav-btn active" data-tab="arbol" onclick="cambiarTab('arbol')">🌳 Árbol EPC</button>
+                <button class="tab-nav-btn" data-tab="lista" onclick="cambiarTab('lista')">📋 Lista por VIN</button>
+                <button class="tab-nav-btn" data-tab="buscar" id="tab-nav-buscar" onclick="cambiarTab('buscar')">🔍 Búsqueda</button>
+                <button class="tab-nav-btn" data-tab="inventario" onclick="cambiarTab('inventario')">🗂️ Modelos</button>
+                <button class="tab-nav-btn" data-tab="tabla-maestra" onclick="cambiarTab('tabla-maestra')">📊 Tabla Maestra (84k)</button>
+
+                <div style="margin-left: auto; display: flex; gap: 4px;">
+                    <button class="btn-copy" onclick="expandirTodo()">+</button>
+                    <button class="btn-copy" onclick="colapsarTodo()">−</button>
+                </div>
+            </div>
+
+            <div class="breadcrumb-bar" id="breadcrumb-wrap">
+                <span>Ruta técnica del catálogo</span>
+            </div>
+
+            <!-- VISTA 1: ÁRBOL RECURSIVO MULTINIVEL -->
+            <div class="view-pane active" id="pane-arbol">
+                <div class="panel-scrollable" id="contenido-arbol">
+                    <div class="placeholder-box">Selecciona un VIN de la izquierda para desplegar sus grupos y subgrupos.</div>
+                </div>
+            </div>
+
+            <!-- VISTA 2: LISTA POR VIN -->
+            <div class="view-pane" id="pane-lista">
+                <div class="panel-scrollable" id="contenido-lista">
+                    <div class="placeholder-box">Selecciona un VIN para auditar su catálogo plano completo.</div>
+                </div>
+            </div>
+
+            <!-- VISTA 3: BÚSQUEDA GENERAL DE PIEZAS -->
+            <div class="view-pane" id="pane-buscar">
+                <div style="display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; background: var(--bg-surface); padding: 12px; border-radius: 6px; border: 1px solid var(--border-subtle);">
+                    <select id="buscar-filtro-comercial" class="input-glass" style="flex: 1; min-width: 180px;" onchange="buscarPiezas(1)">
+                        <option value="">Marca / Comercial: Todas</option>
+                    </select>
+                    <select id="buscar-filtro-rama" class="input-glass" style="flex: 1; min-width: 180px;" onchange="buscarPiezas(1)">
+                        <option value="">Sistema / Rama: Todos</option>
+                    </select>
+                    <div style="display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--text-secondary);">
+                        <label style="display: flex; align-items: center; gap: 4px; cursor: pointer;">
+                            <input type="checkbox" id="buscar-check-diag" onchange="buscarPiezas(1)"> 📐 Con Diagrama
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 4px; cursor: pointer;">
+                            <input type="checkbox" id="buscar-check-foto" onchange="buscarPiezas(1)"> 📷 Con Foto
+                        </label>
+                    </div>
+                </div>
+
+                <div id="buscar-vins-sugeridos" style="display: none; margin-bottom: 12px; padding: 10px; background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3); border-radius: 6px;">
+                    <div style="font-size: 11px; font-weight: 700; color: #60a5fa; margin-bottom: 6px; text-transform: uppercase;">
+                        Chasis / VINs Coincidentes:
+                    </div>
+                    <div id="buscar-vins-chips" style="display: flex; gap: 6px; flex-wrap: wrap;"></div>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 11px; color: var(--text-muted);">
+                    <span id="buscar-contador">Escribe un término en el buscador superior...</span>
+                    <div>
+                        <button class="btn-copy" id="buscar-btn-prev" onclick="cambiarPaginaBusqueda(-1)">◀ Anterior</button>
+                        <span id="buscar-pagina-num" style="color: var(--amber-400); margin: 0 6px;">Pág. 1</span>
+                        <button class="btn-copy" id="buscar-btn-next" onclick="cambiarPaginaBusqueda(1)">Siguiente ▶</button>
+                    </div>
+                </div>
+
+                <div style="flex: 1; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: 4px;">
+                    <table class="table-enterprise">
+                        <thead>
+                            <tr>
+                                <th style="width: 20%;">Código OEM</th>
+                                <th style="width: 35%;">Descripción Técnica</th>
+                                <th style="width: 20%;">Rama / Sistema</th>
+                                <th style="width: 15%;">Modelos</th>
+                                <th style="width: 10%; text-align: center;">Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody id="buscar-tbody">
+                            <tr><td colspan="5" class="placeholder-box">Ingresa un código OEM, nombre o chasis para comenzar.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- VISTA 4: MODELOS Y SERIES BJ -->
+            <div class="view-pane" id="pane-inventario">
+                <div class="panel-scrollable" id="contenido-inventario">
+                    <div class="placeholder-box">Cargando inventario de modelos...</div>
+                </div>
+            </div>
+
+            <!-- VISTA 5: TABLA MAESTRA (84k) -->
+            <div class="view-pane" id="pane-tabla-maestra">
+                <div style="display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap;">
+                    <input type="text" id="maestro-busqueda" class="input-glass" style="flex: 2;" placeholder="Buscar en los 84,013 VINs..." oninput="debouncedBuscarMaestro()">
+                    <select id="maestro-filtro-division" class="input-glass" style="flex: 1;" onchange="buscarMaestro(1)">
+                        <option value="">División: Todas</option>
+                    </select>
+                    <select id="maestro-filtro-bj" class="input-glass" style="flex: 1;" onchange="buscarMaestro(1)">
+                        <option value="">Serie BJ: Todas</option>
+                    </select>
+                </div>
+                <div style="display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 11px; color: var(--text-muted);">
+                    <span id="maestro-contador">Registros...</span>
+                    <div>
+                        <button class="btn-copy" id="maestro-btn-prev" onclick="cambiarPaginaMaestro(-1)">◀ Anterior</button>
+                        <span id="maestro-pagina-num" style="color: var(--amber-400); margin: 0 4px;">Pág. 1</span>
+                        <button class="btn-copy" id="maestro-btn-next" onclick="cambiarPaginaMaestro(1)">Siguiente ▶</button>
+                    </div>
+                </div>
+                <div style="flex: 1; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: 4px;">
+                    <table class="table-enterprise">
+                        <thead>
+                            <tr>
+                                <th>VIN</th>
+                                <th>Estado</th>
+                                <th>Modelo BJ</th>
+                                <th>División</th>
+                                <th>Línea de Producto</th>
+                                <th>ID Producto</th>
+                                <th style="text-align: center;">Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody id="maestro-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </main>
+
+        <div class="drag-splitter" id="splitter-2"></div>
+
+        <!-- PANEL DERECHO: DETALLE, FOTOS Y BOM -->
+        <aside class="col-panel" id="col-detalle">
+            <div class="panel-heading">Especificación de Despiece</div>
+            <div class="panel-scrollable" id="panel-detalle">
+                <div class="placeholder-box">Selecciona un subgrupo o pieza para ver su ficha técnica, galería e imágenes.</div>
+            </div>
+        </aside>
+    </div>
+
+    <!-- MODAL C3D CON SELECTOR DE HOJAS Y BOM DINÁMICO -->
+    <div id="modal-c3d">
+        <div class="modal-c3d-window">
+            <div class="modal-c3d-top">
+                <div style="display:flex; align-items:center; gap:16px;">
+                    <span id="modal-c3d-titulo" style="font-weight: 700; color: var(--amber-400);">Visor de Despiece</span>
+                    <div class="sheet-selector-wrap" id="modal-sheet-wrap" style="display:none;">
+                        <span>Sheet:</span>
+                        <select id="modal-sheet-select" class="sheet-select" onchange="cambiarHojaC3D(this.value)"></select>
+                    </div>
+                </div>
+                <button onclick="cerrarModalC3D()" style="background:none; border:none; color:#fff; font-size:20px; cursor:pointer;">×</button>
+            </div>
+            <div class="modal-c3d-body">
+                <div class="modal-svg-pane" id="modal-svg-wrapper">
+                    <div class="svg-zoom-controls">
+                        <button onclick="zoomSvg(1.2)" title="Acercar">+</button>
+                        <button onclick="zoomSvg(0.8)" title="Alejar">−</button>
+                        <button onclick="resetZoomSvg()" title="Restablecer">⟲</button>
+                    </div>
+                </div>
+                <div class="modal-bom-pane">
+                    <div style="padding: 10px; border-bottom: 1px solid var(--border-subtle); font-weight: 600; font-size: 11px; color: var(--text-muted); text-transform: uppercase;">
+                        Piezas y Pernos de la Hoja Seleccionada
+                    </div>
+                    <div style="flex: 1; overflow-y: auto;" id="modal-bom-container">
+                        <table class="table-enterprise">
+                            <thead>
+                                <tr>
+                                    <th style="width: 15%;"># Globo</th>
+                                    <th style="width: 35%;">Código OEM</th>
+                                    <th style="width: 40%;">Descripción</th>
+                                    <th style="width: 10%;">Cant.</th>
+                                </tr>
+                            </thead>
+                            <tbody id="modal-bom-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL LIGHTBOX FOTOS -->
+    <div id="lightbox-modal">
+        <button class="lightbox-close" onclick="cerrarLightbox()">&times;</button>
+        <img id="lightbox-img" src="" alt="Zoom Foto">
+    </div>
+
+    <!-- ASISTENTE FLOTANTE GEMINI -->
+    <button id="agente-launcher" onclick="toggleAgente()">
+        <span>🤖 Especialista FOTON</span>
+    </button>
+
+    <div id="agente-panel">
+        <div class="agente-topbar">
+            <span>Especialista Técnico de Catálogo FOTON</span>
+            <button onclick="toggleAgente()" style="background:none; border:none; color:var(--text-muted); cursor:pointer; font-size:16px;">×</button>
+        </div>
+        <div class="agente-body" id="agente-mensajes">
+            <div class="msg-bubble bot">Hola. Soy tu catalogador técnico de FOTON conectado en tiempo real a PostgreSQL. Consulta por términos de taller, despieces o números OEM.</div>
+        </div>
+        <div class="agente-footer">
+            <input type="text" id="agente-input" placeholder="Pregunta sobre un repuesto o despiece..." onkeydown="if(event.key==='Enter') enviarConsultaAgente()">
+            <button onclick="enviarConsultaAgente()">Consultar</button>
+        </div>
+    </div>
+
+    <script>
+        const $ = (s, el = document) => el.querySelector(s);
+        const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+        let vinActivo = null;
+        let arbolActual = null;
+        let modoActual = 'arbol';
+        let inventarioVins = [];
+        let buscarTimeout = null;
+        let busquedaGeneralTimeout = null;
+
+        let svgScale = 1, svgPanX = 0, svgPanY = 0, isPanning = false, startPanX = 0, startPanY = 0;
+        let subgrupoActivoModal = null;
+        let hojasDisponibles = [];
+
+        // ---------- 1. REDIMENSIONAMIENTO DE COLUMNAS ----------
+        (function() {
+            const colVins = document.getElementById('col-vins');
+            const colDetalle = document.getElementById('col-detalle');
+            const s1 = document.getElementById('splitter-1');
+            const s2 = document.getElementById('splitter-2');
+            let dragging = null, startX = 0, wVins = 0, wDetalle = 0;
+
+            function start(e, id) {
+                dragging = id;
+                startX = e.clientX;
+                wVins = colVins.offsetWidth;
+                wDetalle = colDetalle.offsetWidth;
+                document.body.style.cursor = 'col-resize';
+                e.preventDefault();
+            }
+
+            s1.addEventListener('mousedown', e => start(e, 'splitter-1'));
+            s2.addEventListener('mousedown', e => start(e, 'splitter-2'));
+
+            document.addEventListener('mousemove', e => {
+                if (!dragging) return;
+                const d = e.clientX - startX;
+                if (dragging === 'splitter-1') colVins.style.width = Math.max(180, wVins + d) + 'px';
+                if (dragging === 'splitter-2') colDetalle.style.width = Math.max(260, wDetalle - d) + 'px';
+            });
+
+            document.addEventListener('mouseup', () => {
+                dragging = null;
+                document.body.style.cursor = '';
+            });
+        })();
+
+        // ---------- 2. PESTAÑAS INDEPENDIENTES ----------
+        function cambiarTab(modo) {
+            modoActual = modo;
+            $$('.tab-nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === modo));
+            $$('.view-pane').forEach(p => p.classList.remove('active'));
+
+            const pane = document.getElementById(`pane-${modo}`);
+            if (pane) pane.classList.add('active');
+
+            if (modo === 'arbol') renderizarArbol();
+            else if (modo === 'lista') renderizarListaVin();
+            else if (modo === 'buscar') {
+                if (!window._busquedaFiltrosInit) {
+                    inicializarFiltrosBusqueda();
+                    window._busquedaFiltrosInit = true;
+                }
+            }
+            else if (modo === 'inventario') renderizarInventario();
+            else if (modo === 'tabla-maestra' && !window._maestroInit) {
+                inicializarFiltrosMaestro();
+                buscarMaestro(1);
+                window._maestroInit = true;
+            }
+        }
+
+        // ---------- 3. VINS EN SIDEBAR: JERARQUÍA OFICIAL (5 NIVELES) ----------
+        async function cargarVins() {
+            try {
+                const res = await fetch('/api/vins');
+                inventarioVins = await res.json();
+                document.getElementById('total-vins-count').textContent = inventarioVins.length.toLocaleString();
+
+                const cont = document.getElementById('lista-vins');
+                cont.innerHTML = '';
+
+                // Jerarquía: Division -> Marca -> SubMarca -> ProductoKey -> [VINs]
+                const mapaJerarquia = new Map();
+
+                inventarioVins.forEach(v => {
+                    const div = v.division || 'DIVISIÓN GENERAL';
+                    const marca = v.marca || v.modelo_comercial || 'FOTON';
+                    const subMarca = v.sub_marca || marca;
+                    
+                    let prodKey = v.id_producto || v.codigo_vehiculo || 'SIN ID';
+                    if (v.modelo_bj && v.modelo_bj.trim()) {
+                        prodKey = `${v.modelo_bj} · ${prodKey}`;
+                    }
+
+                    if (!mapaJerarquia.has(div)) mapaJerarquia.set(div, new Map());
+                    const mDiv = mapaJerarquia.get(div);
+
+                    if (!mDiv.has(marca)) mDiv.set(marca, new Map());
+                    const mMarca = mDiv.get(marca);
+
+                    if (!mMarca.has(subMarca)) mMarca.set(subMarca, new Map());
+                    const mSub = mMarca.get(subMarca);
+
+                    if (!mSub.has(prodKey)) mSub.set(prodKey, []);
+                    mSub.get(prodKey).push(v);
+                });
+
+                // Nivel 1: División
+                mapaJerarquia.forEach((marcas, divNombre) => {
+                    let totalDiv = 0;
+                    marcas.forEach(subs => subs.forEach(prods => prods.forEach(vList => totalDiv += vList.length)));
+
+                    const divWrap = document.createElement('div');
+                    divWrap.className = 'h-item h-division-item';
+                    divWrap.innerHTML = `
+                        <button class="h-btn h-div-btn" onclick="toggleNivel(this)">
+                            <span style="display:flex; align-items:center; gap:6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                <span class="h-caret">▸</span> 🏢 ${divNombre}
+                            </span>
+                            <span style="font-family:var(--font-mono); font-size:10px; margin-left:6px;">${totalDiv}</span>
+                        </button>
+                        <div class="h-box h-division-box"></div>
+                    `;
+                    const divBox = divWrap.querySelector('.h-division-box');
+
+                    // Nivel 2: Marca (AUMAN, TRUCK MATE, AUMARK, etc.)
+                    marcas.forEach((subMarcas, marcaNombre) => {
+                        let totalMarca = 0;
+                        subMarcas.forEach(prods => prods.forEach(vList => totalMarca += vList.length));
+
+                        const marcaWrap = document.createElement('div');
+                        marcaWrap.className = 'h-item h-marca-item';
+                        marcaWrap.innerHTML = `
+                            <button class="h-btn h-marca-btn" onclick="toggleNivel(this)">
+                                <span style="display:flex; align-items:center; gap:6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                    <span class="h-caret">▸</span> 🚛 ${marcaNombre}
+                                </span>
+                                <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-muted);">${totalMarca}</span>
+                            </button>
+                            <div class="h-box h-marca-box"></div>
+                        `;
+                        const marcaBox = marcaWrap.querySelector('.h-marca-box');
+
+                        // Nivel 3: Sub-marca (AUMAN EST-M, GALAXUS R9, TM, etc.)
+                        subMarcas.forEach((productos, subMarcaNombre) => {
+                            let totalSub = 0;
+                            productos.forEach(vList => totalSub += vList.length);
+
+                            const subWrap = document.createElement('div');
+                            subWrap.className = 'h-item h-submarca-item';
+                            subWrap.innerHTML = `
+                                <button class="h-btn h-submarca-btn" onclick="toggleNivel(this)">
+                                    <span style="display:flex; align-items:center; gap:6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                        <span class="h-caret">▸</span> 🏷️ ${subMarcaNombre}
+                                    </span>
+                                    <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-muted);">${totalSub}</span>
+                                </button>
+                                <div class="h-box h-submarca-box"></div>
+                            `;
+                            const subBox = subWrap.querySelector('.h-submarca-box');
+
+                            // Nivel 4: ID Producto y Modelo BJ
+                            productos.forEach((vinsLista, prodNombre) => {
+                                const prodWrap = document.createElement('div');
+                                prodWrap.className = 'h-item h-producto-item';
+                                prodWrap.innerHTML = `
+                                    <button class="h-btn h-prod-btn" onclick="toggleNivel(this)">
+                                        <span style="display:flex; align-items:center; gap:6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                            <span class="h-caret">▸</span> 📦 ${prodNombre}
+                                        </span>
+                                        <span style="font-size:10px; color:var(--text-muted); margin-left:6px;">${vinsLista.length}</span>
+                                    </button>
+                                    <div class="h-box h-producto-box"></div>
+                                `;
+                                const prodBox = prodWrap.querySelector('.h-producto-box');
+
+                                // Nivel 5: VIN / Chasis
+                                vinsLista.forEach(v => {
+                                    const vinRow = document.createElement('div');
+                                    vinRow.className = 'vin-row h-vin-row';
+                                    vinRow.dataset.vin = v.vin.toUpperCase();
+                                    vinRow.dataset.prod = prodNombre.toLowerCase();
+                                    vinRow.dataset.sub = subMarcaNombre.toLowerCase();
+                                    vinRow.dataset.marca = marcaNombre.toLowerCase();
+                                    vinRow.dataset.div = divNombre.toLowerCase();
+                                    vinRow.dataset.placa = (v.placa || '').toLowerCase();
+                                    vinRow.innerHTML = `
+                                        <span style="display:flex; align-items:center; gap:6px;">
+                                            <span style="color:var(--text-muted); font-size:9px;">•</span>
+                                            <span>${v.vin}</span>
+                                        </span>
+                                        ${v.placa ? `<span style="color:var(--amber-400); font-size:9.5px; font-weight:600;">${v.placa}</span>` : ''}
+                                    `;
+                                    vinRow.onclick = () => {
+                                        seleccionarVin(v.vin, vinRow);
+                                        actualizarRutaVehiculo(divNombre, marcaNombre, subMarcaNombre, prodNombre, v.vin);
+                                    };
+                                    prodBox.appendChild(vinRow);
+                                });
+
+                                subBox.appendChild(prodWrap);
+                            });
+
+                            marcaBox.appendChild(subWrap);
+                        });
+
+                        divBox.appendChild(marcaWrap);
+                    });
+
+                    cont.appendChild(divWrap);
+                });
+            } catch (e) {
+                console.error("Error al construir la jerarquía:", e);
+            }
+        }
+
+        function toggleNivel(btn) {
+            const item = btn.parentElement;
+            item.classList.toggle('open');
+            const caret = btn.querySelector('.h-caret');
+            if (caret) caret.textContent = item.classList.contains('open') ? '▾' : '▸';
+        }
+
+        function actualizarRutaVehiculo(div, marca, sub, prod, vin) {
+            const bar = document.getElementById('breadcrumb-wrap');
+            if (!bar) return;
+            bar.innerHTML = `
+                <span class="breadcrumb-tag">CATÁLOGO</span>
+                <span style="color:var(--text-muted);">${div}</span> ›
+                <strong style="color:#fff;">${marca}</strong> ›
+                <span style="color:var(--amber-400); font-weight:600;">${sub}</span> ›
+                <span style="color:#cbd5e1; font-family:var(--font-mono); font-size:10px;">${prod}</span> ›
+                <span style="color:var(--blue-500); font-family:var(--font-mono); font-weight:700;">${vin}</span>
+            `;
+        }
+
+        function filtrarVehiculosSidebar(q) {
+            const term = (q || '').trim().toLowerCase();
+            const divItems = $$('.h-division-item');
+
+            if (!term) {
+                divItems.forEach(d => {
+                    d.style.display = '';
+                    d.classList.remove('open');
+                    const c1 = d.querySelector(':scope > button .h-caret');
+                    if (c1) c1.textContent = '▸';
+                    d.querySelectorAll('.h-item').forEach(el => {
+                        el.style.display = '';
+                        el.classList.remove('open');
+                        const c = el.querySelector(':scope > button .h-caret');
+                        if (c) c.textContent = '▸';
+                    });
+                    d.querySelectorAll('.h-vin-row').forEach(v => v.style.display = '');
+                });
+                return;
+            }
+
+            divItems.forEach(d => {
+                let divVisible = false;
+                const marcas = d.querySelectorAll('.h-marca-item');
+
+                marcas.forEach(m => {
+                    let marcaVisible = false;
+                    const subMarcas = m.querySelectorAll('.h-submarca-item');
+
+                    subMarcas.forEach(s => {
+                        let subVisible = false;
+                        const productos = s.querySelectorAll('.h-producto-item');
+
+                        productos.forEach(p => {
+                            let prodVisible = false;
+                            const vins = p.querySelectorAll('.h-vin-row');
+
+                            vins.forEach(v => {
+                                const match = v.dataset.vin.includes(term) ||
+                                              v.dataset.prod.includes(term) ||
+                                              v.dataset.sub.includes(term) ||
+                                              v.dataset.marca.includes(term) ||
+                                              v.dataset.div.includes(term) ||
+                                              v.dataset.placa.includes(term);
+
+                                if (match) {
+                                    v.style.display = '';
+                                    prodVisible = true;
+                                } else {
+                                    v.style.display = 'none';
+                                }
+                            });
+
+                            if (prodVisible) {
+                                p.style.display = '';
+                                p.classList.add('open');
+                                const c = p.querySelector(':scope > button .h-caret');
+                                if (c) c.textContent = '▾';
+                                subVisible = true;
+                            } else {
+                                p.style.display = 'none';
+                            }
+                        });
+
+                        if (subVisible) {
+                            s.style.display = '';
+                            s.classList.add('open');
+                            const c = s.querySelector(':scope > button .h-caret');
+                            if (c) c.textContent = '▾';
+                            marcaVisible = true;
+                        } else {
+                            s.style.display = 'none';
+                        }
+                    });
+
+                    if (marcaVisible) {
+                        m.style.display = '';
+                        m.classList.add('open');
+                        const c = m.querySelector(':scope > button .h-caret');
+                        if (c) c.textContent = '▾';
+                        divVisible = true;
+                    } else {
+                        m.style.display = 'none';
+                    }
+                });
+
+                if (divVisible) {
+                    d.style.display = '';
+                    d.classList.add('open');
+                    const c = d.querySelector(':scope > button .h-caret');
+                    if (c) c.textContent = '▾';
+                } else {
+                    d.style.display = 'none';
+                }
+            });
+        }
+
+        async function seleccionarVin(vin, elDom) {
+            vinActivo = vin;
+            document.getElementById('chip-vin-activo').textContent = vin;
+            $$('.vin-row, .h-vin-row').forEach(e => e.classList.remove('active'));
+            if (elDom) elDom.classList.add('active');
+
+            try {
+                const res = await fetch(`/api/tree/${encodeURIComponent(vin)}`);
+                arbolActual = await res.json();
+                renderizarArbol();
+                if (modoActual === 'lista') renderizarListaVin();
+                guardarReciente(vin);
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        // ---------- 4. RENDERIZADO DEL ÁRBOL EPC (ÁREA CENTRAL) ----------
+        function renderNodo(nodo, nivel = 0, ruta = []) {
+            const wrap = document.createElement('div');
+            const row = document.createElement('div');
+            row.className = 'tree-row';
+            if (nodo.codigo) row.dataset.codigo = nodo.codigo;
+
+            const tieneHijos = nodo.children && nodo.children.length > 0;
+            const caret = document.createElement('span');
+            caret.className = 'tree-caret';
+            caret.textContent = tieneHijos ? '▸' : '•';
+            row.appendChild(caret);
+
+            const iconSpan = document.createElement('span');
+            iconSpan.className = 'tree-icon';
+            iconSpan.textContent = tieneHijos ? '📁' : '🔹';
+            row.appendChild(iconSpan);
+
+            const tipoTxt = nodo.es_ensamble ? (nivel === 0 ? 'RAMA' : 'SUBGRUPO') : 'PIEZA';
+            const tipoCls = nodo.es_ensamble ? (nivel === 0 ? 'pill-rama' : 'pill-ensamble') : 'pill-pieza';
+
+            row.insertAdjacentHTML('beforeend', `<span class="tree-type-pill ${tipoCls}">${tipoTxt}</span>`);
+            row.insertAdjacentHTML('beforeend', `<span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${nodo.nombre}</span>`);
+            const badgesMedia = `${nodo.tiene_imagen ? '<span title="Tiene plano de despiece" style="font-size:11px;">📐</span>' : ''}${nodo.tiene_foto ? '<span title="Tiene fotografía real" style="font-size:11px;">📷</span>' : ''}`;
+            if (badgesMedia) {
+                row.insertAdjacentHTML('beforeend', `<span style="display:flex; gap:3px; margin-right:4px;">${badgesMedia}</span>`);
+            }
+            if (nodo.codigo) {
+                row.insertAdjacentHTML('beforeend', `<span style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">${nodo.codigo}</span>`);
+            }
+
+            const childrenBox = document.createElement('div');
+            childrenBox.className = 'tree-sublist';
+            const rutaActual = [...ruta, nodo];
+
+            row.onclick = e => {
+                e.stopPropagation();
+                if (tieneHijos) {
+                    childrenBox.classList.toggle('open');
+                    const isOpen = childrenBox.classList.contains('open');
+                    caret.textContent = isOpen ? '▾' : '▸';
+                    iconSpan.textContent = isOpen ? '📂' : '📁';
+                }
+                $$('.tree-row').forEach(r => r.classList.remove('selected'));
+                row.classList.add('selected');
+                actualizarBreadcrumb(rutaActual);
+                if (nodo.codigo) mostrarDetalle(nodo.codigo);
+            };
+
+            wrap.appendChild(row);
+            if (tieneHijos) {
+                nodo.children.forEach(h => childrenBox.appendChild(renderNodo(h, nivel + 1, rutaActual)));
+                wrap.appendChild(childrenBox);
+            }
+            return wrap;
+        }
+
+        function renderizarArbol() {
+            const cont = document.getElementById('contenido-arbol');
+            cont.innerHTML = '';
+            if (!arbolActual || !vinActivo) {
+                cont.innerHTML = '<div class="placeholder-box">Selecciona un VIN de la izquierda para desplegar sus grupos y subgrupos.</div>';
+                return;
+            }
+            arbolActual.forEach(n => cont.appendChild(renderNodo(n, 0)));
+        }
+
+        function actualizarBreadcrumb(ruta) {
+            const bar = document.getElementById('breadcrumb-wrap');
+            if (!ruta || !ruta.length) {
+                bar.innerHTML = '<span>Ruta técnica</span>';
+                return;
+            }
+            bar.innerHTML = ruta.map(r => `<span class="breadcrumb-tag">${r.codigo ? 'OEM' : 'GRUPO'}</span> <span style="color:#fff;">${r.nombre}</span>`).join(' <span style="color:var(--border-strong);">›</span> ');
+        }
+
+        // ---------- 5. BÚSQUEDA GENERAL DE PIEZAS ----------
+        let paginaBusquedaActual = 1;
+        let totalPaginasBusqueda = 1;
+
+        async function inicializarFiltrosBusqueda() {
+            try {
+                const res = await fetch('/api/filtros');
+                const d = await res.json();
+                const selCom = $('#buscar-filtro-comercial');
+                const selRama = $('#buscar-filtro-rama');
+
+                (d.comerciales || []).forEach(c => {
+                    const valorLimpio = (c.nombre || '').split(' (')[0].trim();
+                    selCom.insertAdjacentHTML('beforeend', `<option value="${valorLimpio}">${c.nombre} (${c.n_vins} VINs)</option>`);
+                });
+                (d.ramas || []).forEach(r => {
+                    selRama.insertAdjacentHTML('beforeend', `<option value="${r}">${r}</option>`);
+                });
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        function debouncedBuscarGeneral() {
+            clearTimeout(busquedaGeneralTimeout);
+            busquedaGeneralTimeout = setTimeout(() => {
+                const q = $('#buscador').value.trim();
+                if (q.length >= 2) {
+                    if (modoActual !== 'buscar') cambiarTab('buscar');
+                    buscarPiezas(1);
+                }
+            }, 350);
+        }
+
+        async function buscarPiezas(pag = 1) {
+            paginaBusquedaActual = pag;
+            const q = $('#buscador').value.trim();
+            const com = $('#buscar-filtro-comercial').value;
+            const rama = $('#buscar-filtro-rama').value;
+            const soloDiag = $('#buscar-check-diag').checked ? '1' : '0';
+            const soloFoto = $('#buscar-check-foto').checked ? '1' : '0';
+            const tbody = $('#buscar-tbody');
+
+            tbody.innerHTML = '<tr><td colspan="5" class="placeholder-box">Buscando en catálogo PostgreSQL...</td></tr>';
+
+            try {
+                const url = `/api/buscar?q=${encodeURIComponent(q)}&comercial=${encodeURIComponent(com)}&rama=${encodeURIComponent(rama)}&solo_diagrama=${soloDiag}&solo_foto=${soloFoto}&page=${pag}&per_page=50`;
+                const res = await fetch(url);
+                const d = await res.json();
+
+                totalPaginasBusqueda = d.pages || 1;
+                $('#buscar-contador').textContent = `${d.total.toLocaleString()} piezas encontradas | Página ${d.page} de ${totalPaginasBusqueda}`;
+                $('#buscar-pagina-num').textContent = `Pág. ${d.page}`;
+                $('#buscar-btn-prev').disabled = d.page <= 1;
+                $('#buscar-btn-next').disabled = d.page >= totalPaginasBusqueda;
+
+                const chipsBox = $('#buscar-vins-chips');
+                const sugeridosBox = $('#buscar-vins-sugeridos');
+                if (d.vins && d.vins.length) {
+                    chipsBox.innerHTML = d.vins.map(v => `
+                        <span class="chip-oem" style="background:var(--bg-elevated); color:#60a5fa;" onclick="cargarVinDirecto('${v.vin}')">
+                            🚗 ${v.vin} (${v.comercial || v.codigo_vehiculo})
+                        </span>
+                    `).join('');
+                    sugeridosBox.style.display = 'block';
+                } else {
+                    sugeridosBox.style.display = 'none';
+                }
+
+                if (!d.items || !d.items.length) {
+                    tbody.innerHTML = '<tr><td colspan="5" class="placeholder-box">No se encontraron piezas con esos criterios.</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = d.items.map(p => `
+                    <tr onclick="mostrarDetalle('${p.codigo}')">
+                        <td style="font-family:var(--font-mono); font-weight:700; color:var(--amber-400);">${p.codigo}</td>
+                        <td>${p.nombre || '—'}</td>
+                        <td style="font-size:11px; color:var(--text-muted);">${p.rama_ejemplo || '—'}</td>
+                        <td style="font-size:11px;">
+                            ${p.tiene_diagrama ? '📐 ' : ''}${p.tiene_imagen ? '📷 ' : ''}
+                            ${(p.comerciales || []).slice(0, 2).join(', ')}${(p.comerciales || []).length > 2 ? '...' : ''}
+                        </td>
+                        <td style="text-align:center;">
+                            <button class="btn-copy">Ver</button>
+                        </td>
+                    </tr>
+                `).join('');
+            } catch (e) {
+                tbody.innerHTML = '<tr><td colspan="5" class="placeholder-box">Error al consultar el catálogo.</td></tr>';
+            }
+        }
+
+        function cambiarPaginaBusqueda(delta) {
+            const nueva = paginaBusquedaActual + delta;
+            if (nueva >= 1 && nueva <= totalPaginasBusqueda) {
+                buscarPiezas(nueva);
+            }
+        }
+
+        // ---------- 6. LISTA POR VIN (APLANADO) ----------
+        function aplanarArbol(nodos, ruta = []) {
+            let res = [];
+            for (const n of nodos) {
+                const rAct = [...ruta, n.nombre || ''];
+                if (!n.children || n.children.length === 0) {
+                    res.push({
+                        codigo: n.codigo || '',
+                        nombre: n.nombre || '(Sin descripción)',
+                        ruta: rAct.slice(0, -1).join(' › ') || 'General'
+                    });
+                } else {
+                    res = res.concat(aplanarArbol(n.children, rAct));
+                }
+            }
+            return res;
+        }
+
+        function renderizarListaVin() {
+            const cont = document.getElementById('contenido-lista');
+            cont.innerHTML = '';
+            if (!arbolActual || !vinActivo) {
+                cont.innerHTML = '<div class="placeholder-box">Selecciona un VIN en la barra lateral para ver su lista de repuestos.</div>';
+                return;
+            }
+
+            const piezas = aplanarArbol(arbolActual);
+            window._piezasVinActual = piezas;
+            cont.innerHTML = `
+                <div style="display:flex; gap:10px; margin-bottom:10px; align-items:center;">
+                    <input type="text" class="input-glass" placeholder="Filtrar dentro de las ${piezas.length} piezas de este VIN..." oninput="filtrarTablaListaVin(this.value)" style="flex:1;">
+                    <button class="btn-action-primary" onclick="exportarListaVinCSV()">📥 Exportar Excel (CSV)</button>
+                </div>
+                <table class="table-enterprise" id="tabla-lista-vin">
+                    <thead>
+                        <tr>
+                            <th style="width:30%;">Subsistema</th>
+                            <th style="width:25%;">Código OEM</th>
+                            <th style="width:35%;">Descripción Técnica</th>
+                            <th style="width:10%; text-align:center;">Acción</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${piezas.map(p => `
+                            <tr onclick="mostrarDetalle('${p.codigo}')">
+                                <td style="color:var(--text-muted); font-size:11px;">${p.ruta}</td>
+                                <td style="font-family:var(--font-mono); font-weight:600; color:var(--amber-400);">${p.codigo}</td>
+                                <td>${p.nombre}</td>
+                                <td style="text-align:center;"><button class="btn-copy">Ver</button></td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
+        }
+
+        // ---------- 7. MODELOS Y FLOTA ----------
+        function renderizarInventario() {
+            const cont = document.getElementById('contenido-inventario');
+            cont.innerHTML = '';
+            if (!inventarioVins.length) {
+                cont.innerHTML = '<div class="placeholder-box">No hay modelos cargados.</div>';
+                return;
+            }
+
+            const grupos = new Map();
+            inventarioVins.forEach(v => {
+                const com = v.marca || v.modelo_comercial || 'FOTON';
+                const mod = v.codigo_vehiculo || 'SIN CÓDIGO';
+                if (!grupos.has(com)) grupos.set(com, new Map());
+                const m = grupos.get(com);
+                if (!m.has(mod)) m.set(mod, []);
+                m.get(mod).push(v);
+            });
+
+            grupos.forEach((modelos, comNombre) => {
+                const total = [...modelos.values()].reduce((a, b) => a + b.length, 0);
+                const card = document.createElement('div');
+                card.style.cssText = 'background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:6px; margin-bottom:14px; overflow:hidden;';
+                card.innerHTML = `
+                    <div style="background:var(--bg-elevated); padding:10px 14px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between;">
+                        <strong style="color:var(--amber-400);">${comNombre}</strong>
+                        <span style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">${total} VINs</span>
+                    </div>
+                    <table class="table-enterprise">
+                        <thead>
+                            <tr>
+                                <th>Código Plataforma</th>
+                                <th>Serie BJ / División</th>
+                                <th>Unidades</th>
+                                <th style="text-align:center;">Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${[...modelos.entries()].map(([codPlataforma, vins]) => `
+                                <tr>
+                                    <td style="font-family:var(--font-mono); font-weight:600;">${codPlataforma}</td>
+                                    <td>${vins[0].modelo_bj || '—'} (${vins[0].division || 'Foton'})</td>
+                                    <td>${vins.length}</td>
+                                    <td style="text-align:center;">
+                                        <button class="btn-action-primary" onclick="cargarVinDirecto('${vins[0].vin}')">Abrir Catálogo</button>
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+                cont.appendChild(card);
+            });
+        }
+
+        // ---------- 8. TABLA MAESTRA (84k) ----------
+        let maestroPag = 1, maestroTotal = 1;
+        async function inicializarFiltrosMaestro() {
+            try {
+                const res = await fetch('/api/maestro/filtros');
+                const d = await res.json();
+                d.divisiones.forEach(v => $('#maestro-filtro-division').insertAdjacentHTML('beforeend', `<option value="${v}">${v}</option>`));
+                d.modelos_bj.forEach(v => $('#maestro-filtro-bj').insertAdjacentHTML('beforeend', `<option value="${v}">${v}</option>`));
+            } catch (e) { console.error(e); }
+        }
+
+        function debouncedBuscarMaestro() {
+            clearTimeout(buscarTimeout);
+            buscarTimeout = setTimeout(() => buscarMaestro(1), 300);
+        }
+
+        async function buscarMaestro(pag = 1) {
+            maestroPag = pag;
+            const q = $('#maestro-busqueda').value;
+            const div = $('#maestro-filtro-division').value;
+            const bj = $('#maestro-filtro-bj').value;
+            const tbody = $('#maestro-tbody');
+
+            tbody.innerHTML = '<tr><td colspan="7" class="placeholder-box">Consultando PostgreSQL...</td></tr>';
+
+            try {
+                const res = await fetch(`/api/maestro/buscar?page=${pag}&per_page=50&q=${encodeURIComponent(q)}&division=${encodeURIComponent(div)}&modelo_bj=${encodeURIComponent(bj)}`);
+                const data = await res.json();
+
+                maestroTotal = data.pages || 1;
+                $('#maestro-contador').textContent = `Total: ${data.total.toLocaleString()} registros | 50 por página`;
+                $('#maestro-pagina-num').textContent = `Pág. ${data.page} de ${maestroTotal}`;
+                $('#maestro-btn-prev').disabled = data.page <= 1;
+                $('#maestro-btn-next').disabled = data.page >= maestroTotal;
+
+                tbody.innerHTML = data.items.map(r => `
+                    <tr>
+                        <td style="font-family:var(--font-mono); font-weight:600; color:${r.vin ? '#60a5fa' : '#64748b'}">${r.vin || 'Sin VIN'}</td>
+                        <td>${r.estado_vin || 'N/A'}</td>
+                        <td style="color:var(--amber-400); font-weight:700;">${r.modelo_bj || '—'}</td>
+                        <td>${r.division || '—'}</td>
+                        <td>${r.linea_producto_es || '—'}</td>
+                        <td style="font-family:var(--font-mono);">${r.id_producto || '—'}</td>
+                        <td style="text-align:center;">
+                            ${r.tiene_catalogo_epc && r.vin ? `
+                                <button class="btn-copy" style="background:var(--blue-500); color:#fff;" onclick="cargarVinDirecto('${r.vin}')">Ver EPC</button>
+                            ` : '<span style="color:#555;">Solo Maestro</span>'}
+                        </td>
+                    </tr>
+                `).join('');
+            } catch (e) {
+                tbody.innerHTML = `<tr><td colspan="7" class="placeholder-box">Error al cargar datos.</td></tr>`;
+            }
+        }
+
+        function cambiarPaginaMaestro(delta) {
+            const p = maestroPag + delta;
+            if (p >= 1 && p <= maestroTotal) buscarMaestro(p);
+        }
+
+        function cargarVinDirecto(vin) {
+            cambiarTab('arbol');
+            const vinNorm = (vin || '').trim().toUpperCase();
+            const row = $(`.h-vin-row[data-vin="${CSS.escape(vinNorm)}"]`) || $(`.vin-row[data-vin="${CSS.escape(vinNorm)}"]`);
+            if (row) {
+                let parentItem = row.closest('.h-item');
+                while (parentItem) {
+                    parentItem.classList.add('open');
+                    const caret = parentItem.querySelector(':scope > button .h-caret');
+                    if (caret) caret.textContent = '▾';
+                    parentItem = parentItem.parentElement ? parentItem.parentElement.closest('.h-item') : null;
+                }
+                row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            seleccionarVin(vinNorm, row);
+        }
+
+        // ---------- 9. DETALLE DE PIEZA Y GALERÍA ----------
+        async function mostrarDetalle(codigo) {
+            const panel = document.getElementById('panel-detalle');
+            panel.innerHTML = '<div class="placeholder-box">Cargando especificaciones...</div>';
+
+            try {
+                const res = await fetch(`/api/parte/${encodeURIComponent(codigo)}?vin=${encodeURIComponent(vinActivo || '')}`);
+                if (!res.ok) {
+                    panel.innerHTML = '<div class="placeholder-box">No hay ficha técnica para este código.</div>';
+                    return;
+                }
+                const p = await res.json();
+                const bomData = p.bom || [];
+
+                panel.innerHTML = `
+                    <div class="part-card-hero">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px;">
+                            <span class="part-oem-code">${p.codigo}</span>
+                            <div style="display:flex; gap:6px;">
+                                <button class="btn-copy" onclick="navigator.clipboard.writeText('${p.codigo}'); this.textContent='¡Copiado!'; setTimeout(()=>this.textContent='Copiar OEM', 1200)">Copiar OEM</button>
+                                <button class="btn-action-primary" style="padding:3px 8px; font-size:11px;" onclick="agregarACotizacion('${p.codigo}', '${(p.nombres[0] || 'Repuesto FOTON').replace(/'/g, "\'")}')">+ Pedido</button>
+                            </div>
+                        </div>
+                        <div style="font-size:14px; color:var(--text-primary); font-weight:500;">${p.nombres[0] || 'Repuesto FOTON'}</div>
+                    </div>
+
+                    ${p.imagen_urls && p.imagen_urls.length ? `
+                        <div class="photo-gallery-box">
+                            <div style="font-size:11px; text-transform:uppercase; color:var(--text-muted); margin-bottom:6px; display:flex; justify-content:space-between;">
+                                <span>Galería Fotográfica Oficial</span>
+                                <span style="color:var(--amber-400); font-family:var(--font-mono);">${p.imagen_urls.length} fotos</span>
+                            </div>
+                            <div class="photo-main-frame" onclick="abrirLightbox('${p.imagen_urls[0]}')">
+                                <img id="galeria-main-img" src="${p.imagen_urls[0]}" alt="Foto de pieza">
+                            </div>
+                            <div class="photo-carousel">
+                                ${p.imagen_urls.map((u, i) => `
+                                    <div class="photo-thumb ${i === 0 ? 'active' : ''}" onclick="seleccionarFoto('${u}', this)">
+                                        <img src="${u}" alt="Miniatura">
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    ` : ''}
+
+                    ${p.diagramas && p.diagramas.length ? `
+                        <div style="padding:14px 16px; border-bottom:1px solid var(--border-subtle);">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                                <span style="font-size:11px; text-transform:uppercase; color:var(--text-muted);">Diagrama Técnico (${p.diagramas.length} hojas)</span>
+                                <button class="btn-action-primary" onclick="abrirModalC3DConHojas('${p.codigo}')">📐 Abrir con Hojas y Piezas</button>
+                            </div>
+                            <div style="background:#fff; border-radius:6px; padding:10px; display:flex; justify-content:center; cursor:pointer;" onclick="abrirModalC3DConHojas('${p.codigo}')">
+                                <img src="${p.diagramas[0].url}" style="max-width:100%; max-height:220px; object-fit:contain;">
+                            </div>
+                        </div>
+                    ` : ''}
+
+                    ${p.piezas_comunes_es && p.piezas_comunes_es.length ? `
+                        <div style="padding:14px 16px; border-bottom:1px solid var(--border-subtle);">
+                            <div style="font-size:11px; text-transform:uppercase; color:var(--emerald-500); font-weight:700; margin-bottom:8px;">
+                                ⚡ Elementos de Fijación y Montaje
+                            </div>
+                            <div style="display:flex; flex-direction:column; gap:5px;">
+                                ${p.piezas_comunes_es.map(h => {
+                                    const partes = h.split(' - ');
+                                    return `
+                                        <div style="background:var(--bg-card); border:1px solid var(--border-subtle); padding:5px 8px; border-radius:4px; font-size:11.5px; display:flex; justify-content:space-between; align-items:center; cursor:pointer;" onclick="mostrarDetalle('${partes[0]}')">
+                                            <span>${partes[1] || ''}</span>
+                                            <span style="font-family:var(--font-mono); color:var(--emerald-500); font-weight:600;">${partes[0]}</span>
+                                        </div>
+                                    `;
+                                }).join('')}
+                            </div>
+                        </div>
+                    ` : ''}
+
+                    <div style="padding:14px 16px;">
+                        <div style="font-size:11px; text-transform:uppercase; color:var(--amber-400); font-weight:700; margin-bottom:8px;">
+                            📋 Despiece Indexado del Diagrama (${bomData.length} piezas)
+                        </div>
+                        ${bomData.length ? `
+                            <table class="table-enterprise">
+                                <thead>
+                                    <tr>
+                                        <th style="width:20%;"># Globo</th>
+                                        <th style="width:38%;">Código OEM</th>
+                                        <th style="width:42%;">Nombre de Parte</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${bomData.map(b => `
+                                        <tr onclick="mostrarDetalle('${b.codigo_parte}')">
+                                            <td><span class="callout-badge">${b.callout}</span></td>
+                                            <td style="font-family:var(--font-mono); font-weight:600; color:var(--amber-400);">${b.codigo_parte}</td>
+                                            <td style="font-size:11.5px;">${b.nombre_parte}</td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        ` : '<div style="color:var(--text-muted); font-size:12px;">No hay piezas indexadas para este subgrupo.</div>'}
+                    </div>
+                `;
+            } catch (e) {
+                panel.innerHTML = `<div class="placeholder-box">Error al cargar detalle: ${e.message}</div>`;
+            }
+        }
+
+        function seleccionarFoto(url, thumbEl) {
+            const main = document.getElementById('galeria-main-img');
+            if (main) main.src = url;
+            $$('.photo-thumb').forEach(t => t.classList.remove('active'));
+            if (thumbEl) thumbEl.classList.add('active');
+        }
+
+        // ---------- 10. MODAL C3D CON SINCRONIZACIÓN HOJA ⇄ TABLA ----------
+        async function abrirModalC3DConHojas(codigo) {
+            subgrupoActivoModal = codigo;
+            $('#modal-c3d-titulo').textContent = `Despiece Técnico: ${codigo}`;
+            $('#modal-bom-tbody').innerHTML = '<tr><td colspan="4" class="placeholder-box">Cargando piezas...</td></tr>';
+            $('#modal-sheet-wrap').style.display = 'none';
+            $('#modal-c3d').classList.add('active');
+            
+            resetZoomSvg();
+
+            try {
+                const resHojas = await fetch(`/api/parte/${encodeURIComponent(codigo)}?vin=${encodeURIComponent(vinActivo || '')}`);
+                const dataParte = await resHojas.json();
+                hojasDisponibles = dataParte.diagramas || [];
+
+                if (hojasDisponibles.length > 0) {
+                    const sel = $('#modal-sheet-select');
+                    sel.innerHTML = '';
+                    hojasDisponibles.forEach((h, idx) => {
+                        sel.insertAdjacentHTML('beforeend', `<option value="${idx}">${h.etiqueta || `Hoja ${idx + 1}`}</option>`);
+                    });
+                    $('#modal-sheet-wrap').style.display = hojasDisponibles.length > 1 ? 'flex' : 'none';
+                    await cargarHojaEnModal(0);
+                } else {
+                    $('#modal-svg-wrapper').innerHTML = '<div class="placeholder-box" style="color:#000;">No hay planos SVG registrados para este ensamble.</div>';
+                }
+            } catch (e) {
+                console.error("Error abriendo modal C3D:", e);
+            }
+        }
+
+        async function cambiarHojaC3D(indice) {
+            await cargarHojaEnModal(parseInt(indice));
+        }
+
+        async function cargarHojaEnModal(indice) {
+            const hoja = hojasDisponibles[indice];
+            if (!hoja) return;
+
+            resetZoomSvg();
+            $('#modal-bom-tbody').innerHTML = '<tr><td colspan="4" class="placeholder-box">Cargando piezas de la hoja...</td></tr>';
+            
+            try {
+                const resSvg = await fetch(hoja.url);
+                const svgText = await resSvg.text();
+                
+                const wrapper = $('#modal-svg-wrapper');
+                wrapper.querySelectorAll('svg').forEach(s => s.remove());
+                wrapper.insertAdjacentHTML('beforeend', svgText);
+
+                const svgElem = wrapper.querySelector('svg');
+                if (svgElem) {
+                    svgElem.id = "diagrama-svg-interactivo";
+                    vincularEventosSvg(svgElem);
+                }
+
+                const viewParam = encodeURIComponent(hoja.view_id || '');
+                const carpetaParam = encodeURIComponent(hoja.carpeta || '');
+                const indiceParam = encodeURIComponent(hoja.indice !== undefined ? hoja.indice : indice);
+                const codParam = encodeURIComponent(subgrupoActivoModal);
+                const vinParam = encodeURIComponent(vinActivo || '');
+                
+                const resBom = await fetch(`/api/bom/${codParam}?vin=${vinParam}&view_id=${viewParam}&carpeta=${carpetaParam}&indice=${indiceParam}`);
+                const dataBom = await resBom.json();
+
+                if (dataBom.bom && dataBom.bom.length) {
+                    $('#modal-bom-tbody').innerHTML = dataBom.bom.map(b => `
+                        <tr id="bom-row-${b.callout}" onclick="resaltarDesdeTabla('${b.callout}')">
+                            <td><span class="callout-badge">${b.callout}</span></td>
+                            <td style="font-family:var(--font-mono); font-weight:600; color:var(--amber-400);">
+                                ${b.codigo_parte}
+                                <button class="btn-copy" style="margin-left:6px; padding:1px 5px; font-size:9.5px;" title="Ver foto y ficha técnica" onclick="event.stopPropagation(); cerrarModalC3D(); mostrarDetalle('${b.codigo_parte}')">Ficha ↗</button>
+                            </td>
+                            <td>${b.nombre_parte}</td>
+                            <td>
+                                ${b.cantidad || 1}
+                                <button class="btn-copy" style="margin-left:4px; padding:1px 5px; font-size:10px; color:var(--amber-400);" title="Agregar a Lista de Pedido" onclick="event.stopPropagation(); agregarACotizacion('${b.codigo_parte}', '${(b.nombre_parte || '').replace(/'/g, "\'")}', '${b.cantidad || 1}')">+</button>
+                            </td>
+                        </tr>
+                    `).join('');
+                } else {
+                    $('#modal-bom-tbody').innerHTML = '<tr><td colspan="4" class="placeholder-box">No se encontraron piezas exclusivas para esta vista.</td></tr>';
+                }
+            } catch (e) {
+                console.error("Error cargando hoja y tabla:", e);
+                $('#modal-bom-tbody').innerHTML = '<tr><td colspan="4" class="placeholder-box">Error al cargar piezas.</td></tr>';
+            }
+        }
+
+        // ---------- 11. LOCALIZACIÓN MATRICIAL Y RADAR BEACON ----------
+        function buscarElementoCallout(svg, callout) {
+            const cStr = callout.toString().trim();
+            if (!cStr) return null;
+
+            const textos = Array.from(svg.querySelectorAll('text, tspan'));
+
+            for (const t of textos) {
+                if (t.textContent.trim() === cStr) {
+                    return t;
+                }
+            }
+
+            for (const t of textos) {
+                const limpio = t.textContent.trim().replace(/[^0-9A-Za-z]/g, '');
+                if (limpio === cStr) {
+                    return t;
+                }
+            }
+
+            const regexPalabra = new RegExp(`\\b${cStr}\\b`);
+            for (const t of textos) {
+                if (regexPalabra.test(t.textContent.trim())) {
+                    return t;
+                }
+            }
+
+            const contenedores = Array.from(svg.querySelectorAll('[id*="callout" i], [id*="hotspot" i], [data-callout], [data-item]'));
+            for (const c of contenedores) {
+                const idVal = (c.getAttribute('id') || c.getAttribute('data-callout') || c.getAttribute('data-item') || '').toLowerCase();
+                if (idVal.endsWith(`_${cStr}`) || idVal.endsWith(`-${cStr}`) || idVal === cStr) {
+                    const txt = c.querySelector('text, tspan');
+                    if (txt) return txt;
+                    return c;
+                }
+            }
+
+            return null;
+        }
+
+        function resaltarDesdeTabla(callout) {
+            $$('#modal-bom-tbody tr').forEach(r => r.classList.remove('selected-bom-row'));
+            const fila = document.getElementById(`bom-row-${callout}`);
+            if (fila) {
+                fila.classList.add('selected-bom-row');
+                fila.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+
+            const svg = $('#modal-svg-wrapper svg');
+            if (!svg) return;
+
+            const nodoEncontrado = buscarElementoCallout(svg, callout);
+            if (!nodoEncontrado) return;
+
+            const elemRect = nodoEncontrado.getBoundingClientRect();
+            const screenX = elemRect.left + elemRect.width / 2;
+            const screenY = elemRect.top + elemRect.height / 2;
+
+            const pt = svg.createSVGPoint();
+            pt.x = screenX;
+            pt.y = screenY;
+
+            let cx = pt.x;
+            let cy = pt.y;
+            let radio = 18;
+
+            try {
+                const svgCTM = svg.getScreenCTM();
+                if (svgCTM) {
+                    const rootPt = pt.matrixTransform(svgCTM.inverse());
+                    cx = rootPt.x;
+                    cy = rootPt.y;
+
+                    const ptRad = svg.createSVGPoint();
+                    ptRad.x = screenX + 18;
+                    ptRad.y = screenY;
+                    const rootPtRad = ptRad.matrixTransform(svgCTM.inverse());
+                    radio = Math.max(Math.abs(rootPtRad.x - cx), 14);
+                }
+            } catch (err) {
+                console.warn("Fallo en transformación CTM:", err);
+            }
+
+            let overlay = svg.querySelector('#epc-radar-layer');
+            if (!overlay) {
+                overlay = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+                overlay.id = 'epc-radar-layer';
+                svg.appendChild(overlay);
+            }
+
+            overlay.innerHTML = `
+                <circle cx="${cx}" cy="${cy}" r="${radio * 0.4}" fill="#f59e0b" stroke="#ffffff" stroke-width="2" filter="drop-shadow(0 0 6px #f59e0b)" pointer-events="none" />
+                <circle cx="${cx}" cy="${cy}" r="${radio}" fill="none" stroke="#f59e0b" pointer-events="none">
+                    <animate attributeName="r" values="${radio * 0.4};${radio * 2.2}" dur="1.4s" repeatCount="indefinite" />
+                    <animate attributeName="stroke-opacity" values="1;0" dur="1.4s" repeatCount="indefinite" />
+                    <animate attributeName="stroke-width" values="3;0.5" dur="1.4s" repeatCount="indefinite" />
+                </circle>
+                <circle cx="${cx}" cy="${cy}" r="${radio}" fill="none" stroke="#f59e0b" pointer-events="none">
+                    <animate attributeName="r" values="${radio * 0.4};${radio * 2.2}" dur="1.4s" begin="0.45s" repeatCount="indefinite" />
+                    <animate attributeName="stroke-opacity" values="1;0" dur="1.4s" begin="0.45s" repeatCount="indefinite" />
+                    <animate attributeName="stroke-width" values="3;0.5" dur="1.4s" begin="0.45s" repeatCount="indefinite" />
+                </circle>
+                <line x1="${cx - radio * 2}" y1="${cy}" x2="${cx + radio * 2}" y2="${cy}" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="3, 3" pointer-events="none" />
+                <line x1="${cx}" y1="${cy - radio * 2}" x2="${cx}" y2="${cy + radio * 2}" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="3, 3" pointer-events="none" />
+            `;
+
+            svg.querySelectorAll('text, tspan').forEach(t => t.classList.remove('svg-callout-highlight'));
+            nodoEncontrado.classList.add('svg-callout-highlight');
+
+            autoCentrarEnElemento(nodoEncontrado);
+        }
+
+        function autoCentrarEnElemento(targetElem) {
+            const wrapper = $('#modal-svg-wrapper');
+            const svg = $('#modal-svg-wrapper svg');
+            if (!wrapper || !svg || !targetElem) return;
+
+            const wrapperRect = wrapper.getBoundingClientRect();
+            const elemRect = targetElem.getBoundingClientRect();
+
+            const currElemX = elemRect.left + elemRect.width / 2;
+            const currElemY = elemRect.top + elemRect.height / 2;
+
+            const wrapperCenterX = wrapperRect.left + wrapperRect.width / 2;
+            const wrapperCenterY = wrapperRect.top + wrapperRect.height / 2;
+
+            const dx = (currElemX - wrapperCenterX - svgPanX) / svgScale;
+            const dy = (currElemY - wrapperCenterY - svgPanY) / svgScale;
+
+            const targetScale = 1.75;
+            svgScale = targetScale;
+            svgPanX = -dx * targetScale;
+            svgPanY = -dy * targetScale;
+
+            svg.style.transition = 'transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1)';
+            aplicarTransformSvg();
+            setTimeout(() => { 
+                if (svg) svg.style.transition = 'transform 0.05s ease-out'; 
+            }, 360);
+        }
+
+        function resaltarDesdeSvg(callout) {
+            resaltarDesdeTabla(callout);
+        }
+
+        function vincularEventosSvg(svg) {
+            svg.querySelectorAll('text, tspan').forEach(txt => {
+                txt.style.cursor = 'pointer';
+                txt.addEventListener('click', e => {
+                    e.stopPropagation();
+                    const callout = txt.textContent.trim().replace(/[^0-9A-Za-z]/g, '');
+                    if (callout) {
+                        resaltarDesdeSvg(callout);
+                    }
+                });
+            });
+
+            const wrapper = $('#modal-svg-wrapper');
+            wrapper.onmousedown = e => {
+                if (e.target.tagName === 'BUTTON') return;
+                isPanning = true;
+                startPanX = e.clientX - svgPanX;
+                startPanY = e.clientY - svgPanY;
+            };
+            window.onmousemove = e => {
+                if (!isPanning) return;
+                svgPanX = e.clientX - startPanX;
+                svgPanY = e.clientY - startPanY;
+                aplicarTransformSvg();
+            };
+            window.onmouseup = () => isPanning = false;
+
+            wrapper.onwheel = e => {
+                e.preventDefault();
+                const delta = e.deltaY < 0 ? 1.15 : 0.85;
+                zoomSvg(delta);
+            };
+        }
+
+        function zoomSvg(factor) {
+            svgScale = Math.min(Math.max(0.4, svgScale * factor), 5);
+            aplicarTransformSvg();
+        }
+
+        function resetZoomSvg() {
+            svgScale = 1;
+            svgPanX = 0;
+            svgPanY = 0;
+            const svg = $('#modal-svg-wrapper svg');
+            if (svg) {
+                svg.style.transition = 'transform 0.25s ease-out';
+                aplicarTransformSvg();
+                const overlay = svg.querySelector('#epc-radar-layer');
+                if (overlay) overlay.innerHTML = '';
+            }
+        }
+
+        function aplicarTransformSvg() {
+            const svg = $('#modal-svg-wrapper svg');
+            if (svg) {
+                svg.style.transform = `translate(${svgPanX}px, ${svgPanY}px) scale(${svgScale})`;
+                svg.style.transformOrigin = 'center center';
+            }
+        }
+
+        function cerrarModalC3D() {
+            $('#modal-c3d').classList.remove('active');
+            const overlay = $('#modal-svg-wrapper #epc-radar-layer');
+            if (overlay) overlay.innerHTML = '';
+        }
+
+        // ---------- 12. LIGHTBOX FOTOS ----------
+        function abrirLightbox(url) {
+            document.getElementById('lightbox-img').src = url;
+            document.getElementById('lightbox-modal').classList.add('active');
+        }
+        function cerrarLightbox() {
+            document.getElementById('lightbox-modal').classList.remove('active');
+        }
+
+        function toggleAgente() {
+            document.getElementById('agente-panel').classList.toggle('open');
+        }
+
+        async function enviarConsultaAgente() {
+            const input = document.getElementById('agente-input');
+            const txt = input.value.trim();
+            if (!txt) return;
+
+            const box = document.getElementById('agente-mensajes');
+            const userBubble = document.createElement('div');
+            userBubble.className = 'msg-bubble user';
+            userBubble.textContent = txt;
+            box.appendChild(userBubble);
+            input.value = '';
+
+            const bot = document.createElement('div');
+            bot.className = 'msg-bubble bot';
+            bot.textContent = 'Consultando PostgreSQL y analizando catálogo...';
+            box.appendChild(bot);
+            box.scrollTop = box.scrollHeight;
+
+            try {
+                const res = await fetch('/api/agente/consultar', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ consulta: txt, vin_contexto: vinActivo || '' })
+                });
+                const d = await res.json();
+                bot.textContent = d.respuesta || d.error;
+
+                if (d.codigos && d.codigos.length) {
+                    const chipsBox = document.createElement('div');
+                    chipsBox.style.marginTop = '8px';
+                    chipsBox.innerHTML = d.codigos.map(c => `
+                        <span class="chip-oem" onclick="mostrarDetalle('${c}')">📍 ${c}</span>
+                    `).join('');
+                    bot.appendChild(chipsBox);
+                }
+            } catch (e) {
+                bot.textContent = 'Error al consultar asistente técnico.';
+            }
+            box.scrollTop = box.scrollHeight;
+        }
+
+        function guardarReciente(vin) {
+            let rec = JSON.parse(localStorage.getItem('foton_rec') || '[]');
+            rec = rec.filter(x => x !== vin);
+            rec.unshift(vin);
+            if (rec.length > 5) rec.pop();
+            localStorage.setItem('foton_rec', JSON.stringify(rec));
+            renderRecientes();
+        }
+
+        function renderRecientes() {
+            const box = document.getElementById('recent-vins-wrap');
+            const rec = JSON.parse(localStorage.getItem('foton_rec') || '[]');
+            box.innerHTML = rec.map(v => `<span class="btn-copy" onclick="seleccionarVin('${v}', null)">${v}</span>`).join('');
+        }
+
+        function expandirTodo() {
+            $$('.tree-sublist').forEach(el => el.classList.add('open'));
+            $$('.tree-caret').forEach(c => c.textContent = '▾');
+            $$('.tree-icon').forEach(i => i.textContent = '📂');
+        }
+
+        function colapsarTodo() {
+            $$('.tree-sublist').forEach(el => el.classList.remove('open'));
+            $$('.tree-caret').forEach(c => c.textContent = '▸');
+            $$('.tree-icon').forEach(i => i.textContent = '📁');
+        }
+
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape') {
+                cerrarModalC3D();
+                cerrarLightbox();
+            }
+        });
+
+
+        // ---------- 13. FUNCIONES ENTERPRISE: FILTRO LISTA VIN, EXPORTACIÓN CSV Y CARRITO DE PEDIDO ----------
+        function filtrarTablaListaVin(q) {
+            const term = (q || '').trim().toLowerCase();
+            const rows = $$('#tabla-lista-vin tbody tr');
+            rows.forEach(r => {
+                r.style.display = r.textContent.toLowerCase().includes(term) ? '' : 'none';
+            });
+        }
+
+        function exportarListaVinCSV() {
+            const piezas = window._piezasVinActual || [];
+            if (!piezas.length) return;
+            const sep = ';';
+            const cab = ['VIN', 'Subsistema', 'Codigo_OEM', 'Descripcion_Tecnica'].join(sep);
+            const lineas = piezas.map(p => [
+                vinActivo || '',
+                `"${(p.ruta || '').replace(/"/g, '""')}"`,
+                `"${(p.codigo || '').replace(/"/g, '""')}"`,
+                `"${(p.nombre || '').replace(/"/g, '""')}"`
+            ].join(sep));
+            descargarArchivoCSV([cab, ...lineas].join('\r\n'), `Catalogo_${vinActivo || 'FOTON'}.csv`);
+        }
+
+        function descargarArchivoCSV(contenido, nombreArchivo) {
+            const blob = new Blob(['\uFEFF' + contenido], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = nombreArchivo;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+        }
+
+        function obtenerCotizacion() {
+            return JSON.parse(localStorage.getItem('foton_cotizacion') || '[]');
+        }
+
+        function guardarCotizacion(lista) {
+            localStorage.setItem('foton_cotizacion', JSON.stringify(lista));
+            const badge = document.getElementById('badge-cotizacion-count');
+            if (badge) badge.textContent = lista.reduce((acc, it) => acc + (parseInt(it.cantidad) || 1), 0);
+            renderTablaCotizacion();
+        }
+
+        function agregarACotizacion(codigo, nombre, cantidad = 1) {
+            if (!codigo) return;
+            const lista = obtenerCotizacion();
+            const idx = lista.findIndex(x => x.codigo === codigo && x.vin === (vinActivo || 'GENERAL'));
+            if (idx >= 0) {
+                lista[idx].cantidad = (parseInt(lista[idx].cantidad) || 1) + (parseInt(cantidad) || 1);
+            } else {
+                lista.push({
+                    vin: vinActivo || 'GENERAL',
+                    codigo: codigo,
+                    nombre: nombre || codigo,
+                    cantidad: parseInt(cantidad) || 1
+                });
+            }
+            guardarCotizacion(lista);
+        }
+
+        function eliminarDeCotizacion(i) {
+            const lista = obtenerCotizacion();
+            lista.splice(i, 1);
+            guardarCotizacion(lista);
+        }
+
+        function vaciarCotizacion() {
+            guardarCotizacion([]);
+        }
+
+        function toggleModalCotizacion() {
+            let m = document.getElementById('modal-cotizacion');
+            if (!m) {
+                m = document.createElement('div');
+                m.id = 'modal-cotizacion';
+                m.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:15000; align-items:center; justify-content:center; backdrop-filter:blur(4px);';
+                m.innerHTML = `
+                    <div style="width:760px; max-width:95vw; max-height:85vh; background:var(--bg-surface); border:1px solid var(--border-strong); border-radius:8px; display:flex; flex-direction:column; overflow:hidden;">
+                        <div style="height:48px; background:var(--bg-elevated); padding:0 16px; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--border-subtle);">
+                            <strong style="color:var(--amber-400); font-size:13px;">🛒 LISTA DE PEDIDO / COTIZACIÓN DE REPUESTOS</strong>
+                            <button onclick="toggleModalCotizacion()" style="background:none; border:none; color:#fff; font-size:20px; cursor:pointer;">×</button>
+                        </div>
+                        <div style="flex:1; overflow-y:auto; padding:12px;">
+                            <table class="table-enterprise">
+                                <thead>
+                                    <tr>
+                                        <th>VIN / Chasis</th>
+                                        <th>Código OEM</th>
+                                        <th>Descripción</th>
+                                        <th style="width:80px;">Cant.</th>
+                                        <th style="width:60px; text-align:center;">Quitar</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="cotizacion-tbody"></tbody>
+                            </table>
+                        </div>
+                        <div style="padding:12px 16px; background:var(--bg-elevated); border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; gap:8px;">
+                            <button class="btn-copy" onclick="vaciarCotizacion()">🗑️ Vaciar Lista</button>
+                            <div style="display:flex; gap:8px;">
+                                <button class="btn-copy" onclick="copiarCotizacionPortapapeles()">📋 Copiar para WhatsApp / Correo</button>
+                                <button class="btn-action-primary" onclick="exportarCotizacionCSV()">📥 Descargar Excel (CSV)</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                document.body.appendChild(m);
+            }
+            const visible = m.style.display === 'flex';
+            m.style.display = visible ? 'none' : 'flex';
+            if (!visible) renderTablaCotizacion();
+        }
+
+        function renderTablaCotizacion() {
+            const tbody = document.getElementById('cotizacion-tbody');
+            if (!tbody) return;
+            const lista = obtenerCotizacion();
+            if (!lista.length) {
+                tbody.innerHTML = '<tr><td colspan="5" class="placeholder-box">Aún no has agregado repuestos. Usa el botón "+ Pedido" en cualquier pieza o plano.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = lista.map((it, i) => `
+                <tr>
+                    <td style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">${it.vin}</td>
+                    <td style="font-family:var(--font-mono); font-weight:700; color:var(--amber-400); cursor:pointer;" onclick="toggleModalCotizacion(); mostrarDetalle('${it.codigo}')">${it.codigo}</td>
+                    <td>${it.nombre}</td>
+                    <td><input type="number" min="1" value="${it.cantidad}" style="width:60px; background:var(--bg-card); color:#fff; border:1px solid var(--border-subtle); padding:3px 6px; border-radius:3px;" onchange="actualizarCantCotizacion(${i}, this.value)"></td>
+                    <td style="text-align:center;"><button class="btn-copy" onclick="eliminarDeCotizacion(${i})">✕</button></td>
+                </tr>
+            `).join('');
+        }
+
+        function actualizarCantCotizacion(i, val) {
+            const lista = obtenerCotizacion();
+            if (lista[i]) {
+                lista[i].cantidad = Math.max(1, parseInt(val) || 1);
+                guardarCotizacion(lista);
+            }
+        }
+
+        function copiarCotizacionPortapapeles() {
+            const lista = obtenerCotizacion();
+            if (!lista.length) return;
+            const txt = "📦 *SOLICITUD DE REPUESTOS FOTON*\n" + lista.map((it, idx) =>
+                `${idx + 1}. *${it.codigo}* - ${it.nombre} (Cant: ${it.cantidad}) [VIN: ${it.vin}]`
+            ).join("\n");
+            navigator.clipboard.writeText(txt);
+            alert("¡Lista copiada al portapapeles lista para pegar en WhatsApp o Correo!");
+        }
+
+        function exportarCotizacionCSV() {
+            const lista = obtenerCotizacion();
+            if (!lista.length) return;
+            const sep = ';';
+            const cab = ['Item', 'VIN', 'Codigo_OEM', 'Descripcion', 'Cantidad'].join(sep);
+            const filas = lista.map((it, i) => [
+                i + 1,
+                it.vin,
+                `"${it.codigo}"`,
+                `"${(it.nombre || '').replace(/"/g, '""')}"`,
+                it.cantidad
+            ].join(sep));
+            descargarArchivoCSV([cab, ...filas].join('\r\n'), 'Cotizacion_Repuestos_FOTON.csv');
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            guardarCotizacion(obtenerCotizacion());
+            cargarVins();
+            renderRecientes();
+
+            $('#buscador').addEventListener('input', debouncedBuscarGeneral);
+            $('#filtro-vehiculo').addEventListener('input', e => {
+                filtrarVehiculosSidebar(e.target.value);
+            });
+        });
+    </script>
+</body>
+</html>

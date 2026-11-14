@@ -1,0 +1,18 @@
+# Entorno y secretos
+.env
+venv/
+.venv/
+__pycache__/
+node_modules/
+
+# Datos pesados del EPC (NO escanear en Git ni en Gemini CLI)
+capturas/
+capturas_epc/
+resultados_epc/
+backups/
+*.zip
+*.db
+*.sqlite3
+*.jsonl
+*.xlsx
+*.bak
