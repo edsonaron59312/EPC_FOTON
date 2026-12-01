@@ -9,12 +9,14 @@ import sys
 import threading
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
+from decimal import Decimal
 from flask import Flask, jsonify, render_template, request, send_from_directory
 import psycopg2
 from psycopg2 import pool
 from psycopg2.extras import RealDictCursor
 from google import genai
 from google.genai import types
+from epc_catalogo_utils import canonizar_rama
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -23,6 +25,28 @@ app = Flask(
     template_folder=str(BASE_DIR / "templates"),
     static_folder=str(BASE_DIR / "static"),
 )
+
+# Compatibilidad simultánea con Flask 2.x y Flask 3.x
+try:
+    from flask.json.provider import DefaultJSONProvider
+
+    class _SafeJSONProvider(DefaultJSONProvider):
+        def default(self, o):
+            if isinstance(o, Decimal):
+                return int(o) if o == int(o) else float(o)
+            return super().default(o)
+
+    app.json = _SafeJSONProvider(app)
+except ImportError:
+    from flask.json import JSONEncoder
+
+    class _SafeJSONEncoder(JSONEncoder):
+        def default(self, o):
+            if isinstance(o, Decimal):
+                return int(o) if o == int(o) else float(o)
+            return super().default(o)
+
+    app.json_encoder = _SafeJSONEncoder
 
 # ============================================================================
 # RESOLUCIÓN INTELIGENTE DE CARPETAS DE IMÁGENES Y DIAGRAMAS
@@ -60,11 +84,24 @@ PG_CONFIG = {
     "port": int(os.environ.get("PG_PORT", 5432)),
 }
 
-_db_url = os.environ.get('NEON_DATABASE_URL') or os.environ.get('DATABASE_URL')
+_supa_url = (os.environ.get("SUPABASE_DATABASE_URL") or "").strip().strip('"')
+_neon_url = (os.environ.get("NEON_DATABASE_URL") or "").strip().strip('"')
+_gen_url = (os.environ.get("DATABASE_URL") or "").strip().strip('"')
+_db_url = _supa_url or _neon_url or _gen_url
+
 if _db_url:
-    _db_url = _db_url.replace('&channel_binding=require', '')
-    pg_pool = psycopg2.pool.ThreadedConnectionPool(minconn=1, maxconn=15, dsn=_db_url)
+    _db_url = _db_url.replace("&channel_binding=require", "")
+    _db_proveedor = "Supabase" if _supa_url else ("Neon" if _neon_url else "PostgreSQL URL")
+    _es_serverless = bool(os.environ.get("VERCEL"))
+    print(f"[DB] Conectando a {_db_proveedor} ({'serverless' if _es_serverless else 'pool multihilo'})...", flush=True)
+    pg_pool = psycopg2.pool.ThreadedConnectionPool(
+        minconn=1 if _es_serverless else 2,
+        maxconn=4 if _es_serverless else 16,
+        dsn=_db_url,
+        keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=5
+    )
 else:
+    print(f"[DB] Conectando a PostgreSQL local ({PG_CONFIG['host']}:{PG_CONFIG['port']}/{PG_CONFIG['database']})...", flush=True)
     pg_pool = psycopg2.pool.ThreadedConnectionPool(minconn=2, maxconn=25, **PG_CONFIG)
 
 INCLUIR_PLACAS = False
@@ -76,36 +113,117 @@ _CJK = re.compile(r"[\u3400-\u9fff]")
 
 
 @contextmanager
-def get_db():
+def get_db(readonly: bool = False):
     conn = pg_pool.getconn()
+    prev_autocommit = conn.autocommit
     try:
+        if readonly and not prev_autocommit:
+            conn.autocommit = True
+        elif not readonly and prev_autocommit:
+            conn.autocommit = False
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             yield cur
-        conn.commit()
+        if not readonly:
+            conn.commit()
     except Exception:
-        conn.rollback()
+        if not conn.autocommit:
+            conn.rollback()
         raise
     finally:
         pg_pool.putconn(conn)
+
+
+@app.after_request
+def comprimir_respuesta_http(response):
+    """Comprime automáticamente JSON, HTML, CSS, JS y SVG (>1 KB) con GZIP (~10x menos tráfico)."""
+    if (
+        response.status_code < 200
+        or response.status_code >= 300
+        or response.direct_passthrough
+        or "Content-Encoding" in response.headers
+        or "gzip" not in request.headers.get("Accept-Encoding", "").lower()
+    ):
+        return response
+    ctype = (response.content_type or "").lower()
+    if not any(t in ctype for t in ("json", "text/", "javascript", "svg", "xml")):
+        return response
+    data = response.get_data()
+    if len(data) < 1024:
+        return response
+    import gzip as _gz_http
+    gz_data = _gz_http.compress(data, compresslevel=5)
+    response.set_data(gz_data)
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Content-Length"] = str(len(gz_data))
+    response.headers["Vary"] = "Accept-Encoding"
+    return response
+
+
+# ============================================================================
+# CACHÉ EN MEMORIA (ELIMINA ROUND-TRIPS INNECESARIOS EN BD EN LA NUBE)
+# ============================================================================
+_cache_lock = threading.Lock()
+_CACHE_TABLAS: dict[str, bool] = {}
+_CACHE_COLUMNAS: dict[tuple[str, str], bool] = {}
+_CACHE_CON_FOTO: set[str] | None = None
+_CACHE_VINS: list[dict] | None = None
+_MAPA_VIN: dict[str, dict] = {}
+_CACHE_STATS_CV: dict[str, dict] = {}
+_CACHE_FILTROS: dict | None = None
+_CACHE_MAESTRO_FILTROS: dict | None = None
+_CACHE_TREE_POR_CV: dict[str, list] = {}
+_CACHE_PARTE: dict[tuple[str, str, str], dict] = {}
+_CACHE_SVG_BYTES: dict[str, bytes] = {}
+_CACHE_VINS_GZ: bytes | None = None
+_precalentado_ok = False
+_precalentado_lock = threading.Lock()
+
+
+def limpiar_cache_memoria():
+    global _CACHE_CON_FOTO, _CACHE_VINS, _CACHE_FILTROS, _CACHE_MAESTRO_FILTROS, _CACHE_VINS_GZ, _precalentado_ok
+    with _cache_lock:
+        _CACHE_TABLAS.clear()
+        _CACHE_COLUMNAS.clear()
+        _CACHE_CON_FOTO = None
+        _CACHE_VINS = None
+        _CACHE_VINS_GZ = None
+        _MAPA_VIN.clear()
+        _CACHE_STATS_CV.clear()
+        _CACHE_FILTROS = None
+        _CACHE_MAESTRO_FILTROS = None
+        _CACHE_TREE_POR_CV.clear()
+        _CACHE_PARTE.clear()
+        _CACHE_SVG_BYTES.clear()
+        _precalentado_ok = False
 
 
 # ============================================================================
 # UTILITARIOS DE CATÁLOGO Y PARSEO DE BOM
 # ============================================================================
 def tabla_existe(cur, nombre: str) -> bool:
+    key = nombre.lower()
+    if key in _CACHE_TABLAS:
+        return _CACHE_TABLAS[key]
     cur.execute("""
         SELECT 1 FROM information_schema.tables 
         WHERE table_schema = 'public' AND table_name = %s
-    """, (nombre.lower(),))
-    return cur.fetchone() is not None
+    """, (key,))
+    existe = cur.fetchone() is not None
+    _CACHE_TABLAS[key] = existe
+    return existe
 
 
 def tiene_columna(cur, tabla: str, columna: str) -> bool:
+    key = (tabla.lower(), columna.lower())
+    if key in _CACHE_COLUMNAS:
+        return _CACHE_COLUMNAS[key]
     cur.execute("""
         SELECT 1 FROM information_schema.columns 
         WHERE table_schema = 'public' AND table_name = %s AND column_name = %s
-    """, (tabla.lower(), columna.lower()))
-    return cur.fetchone() is not None
+    """, key)
+    existe = cur.fetchone() is not None
+    _CACHE_COLUMNAS[key] = existe
+    return existe
 
 
 def partir_nivel(texto: str):
@@ -256,7 +374,7 @@ def obtener_bom_subgrupo(cur, codigo: str, cv: str = "", view_id: str = "") -> l
     # 1. Intentar consulta si la tabla c3d_bom existe
     if tabla_existe(cur, "c3d_bom") and tabla_existe(cur, "c3d_paquetes"):
         filtro_cv = " AND b.codigo_vehiculo = %s" if cv else ""
-        if v_clean:
+        if v_clean and v_clean != "__ALL__":
             cur.execute(f"""
                 SELECT COALESCE(NULLIF(b.globo, ''), b.seq::text) AS callout, 
                        b.codigo_parte, 
@@ -289,6 +407,28 @@ def obtener_bom_subgrupo(cur, codigo: str, cv: str = "", view_id: str = "") -> l
             if rows:
                 return _normalizar_lista_bom([dict(r) for r in rows])
         else:
+            if v_clean != "__ALL__":
+                cur.execute(f"""
+                    SELECT COALESCE(NULLIF(b.globo, ''), b.seq::text) AS callout, 
+                           b.codigo_parte, 
+                           COALESCE(NULLIF(b.nombre_en, ''), b.nombre_zh) AS nombre_parte,
+                           COALESCE(NULLIF(b.cantidad, ''), '1') AS cantidad,
+                           b.vistas AS view_id
+                    FROM c3d_bom b
+                    JOIN c3d_paquetes p ON p.codigo_vehiculo = b.codigo_vehiculo AND p.carpeta = b.carpeta
+                    WHERE (p.part_id = %s OR p.carpeta LIKE '%%' || %s || '%%')
+                      {filtro_cv}
+                      AND (b.vistas = 'view_0' OR b.vistas LIKE 'view_0,%%' OR b.vistas = '0')
+                      AND b.globo IS NOT NULL AND b.globo <> ''
+                    ORDER BY 
+                      CASE WHEN b.globo ~ '^[0-9]+$' THEN b.globo::integer ELSE 9999 END,
+                      b.seq ASC
+                """, [codigo, codigo] + ([cv] if cv else []))
+                rows = cur.fetchall()
+                if rows:
+                    return _normalizar_lista_bom([dict(r) for r in rows])
+
+            # Fallback a todas las hojas del paquete si no usa view_0 o se pidió __ALL__
             cur.execute(f"""
                 SELECT COALESCE(NULLIF(b.globo, ''), b.seq::text) AS callout, 
                        b.codigo_parte, 
@@ -299,7 +439,6 @@ def obtener_bom_subgrupo(cur, codigo: str, cv: str = "", view_id: str = "") -> l
                 JOIN c3d_paquetes p ON p.codigo_vehiculo = b.codigo_vehiculo AND p.carpeta = b.carpeta
                 WHERE (p.part_id = %s OR p.carpeta LIKE '%%' || %s || '%%')
                   {filtro_cv}
-                  AND (b.vistas = 'view_0' OR b.vistas LIKE 'view_0,%%' OR b.vistas = '0')
                   AND b.globo IS NOT NULL AND b.globo <> ''
                 ORDER BY 
                   CASE WHEN b.globo ~ '^[0-9]+$' THEN b.globo::integer ELSE 9999 END,
@@ -359,11 +498,11 @@ def obtener_bom_subgrupo(cur, codigo: str, cv: str = "", view_id: str = "") -> l
     # 5. Fallback final: piezas del subgrupo en catalogo_partes
     filtro_cv = " AND codigo_vehiculo = %s" if cv else ""
     cur.execute(f"""
-        SELECT codigo_parte, nombre_parte
+        SELECT DISTINCT codigo_parte, nombre_parte
         FROM catalogo_partes
-        WHERE codigo_subgrupo = %s{filtro_cv} AND codigo_parte <> ''
+        WHERE (codigo_subgrupo = %s OR subgrupo LIKE '%%(' || %s || ')%%'){filtro_cv} AND codigo_parte <> ''
         ORDER BY codigo_parte
-    """, [codigo] + ([cv] if cv else []))
+    """, [codigo, codigo] + ([cv] if cv else []))
     rows = cur.fetchall()
     return [
         {
@@ -393,10 +532,15 @@ def codigos_con_diagrama(cur, codigo_vehiculo: str) -> set[str]:
 
 
 def codigos_con_foto(cur) -> set[str]:
+    global _CACHE_CON_FOTO
+    if _CACHE_CON_FOTO is not None:
+        return _CACHE_CON_FOTO
     if not tabla_existe(cur, "fotos_partes_galeria"):
-        return set()
+        _CACHE_CON_FOTO = set()
+        return _CACHE_CON_FOTO
     cur.execute("SELECT DISTINCT codigo_parte FROM fotos_partes_galeria")
-    return {r["codigo_parte"] for r in cur.fetchall() if r["codigo_parte"]}
+    _CACHE_CON_FOTO = {r["codigo_parte"] for r in cur.fetchall() if r["codigo_parte"]}
+    return _CACHE_CON_FOTO
 
 
 def urls_fotos(cur, codigo: str) -> list[str]:
@@ -406,6 +550,11 @@ def urls_fotos(cur, codigo: str) -> list[str]:
         SELECT ruta_foto, codigo_vehiculo FROM fotos_partes_galeria
         WHERE codigo_parte = %s ORDER BY indice_foto, codigo_vehiculo
     """, (codigo,))
+    usar_cdn_directa = bool(
+        SUPABASE_URL
+        and SUPABASE_STORAGE_ENABLED
+        and (FORZAR_CLOUD_MEDIA or not FOTOS_PARTES_DIR.exists())
+    )
     urls, vistos = [], set()
     for f in cur.fetchall():
         ruta = (f['ruta_foto'] or "").replace("\\", "/").strip()
@@ -417,41 +566,66 @@ def urls_fotos(cur, codigo: str) -> list[str]:
         if nombre in vistos:
             continue
         vistos.add(nombre)
-        urls.append(f"/fotos/{carpeta}/{nombre}")
+        if usar_cdn_directa:
+            stem = Path(nombre).stem
+            urls.append(_url_supabase_public(f"fotos_unicas/{stem}.webp"))
+        else:
+            urls.append(f"/fotos/{carpeta}/{nombre}")
     return urls
 
 
-def resolver_codigo(cur, codigo: str):
-    cur.execute("""
-        SELECT nombre_parte, rama, codigo_vehiculo, codigo_subgrupo
-        FROM catalogo_partes WHERE codigo_parte = %s LIMIT 1
-    """, (codigo,))
+def resolver_codigo(cur, codigo: str, cv_preferido: str = ""):
+    orden_cv = "ORDER BY (codigo_vehiculo = %s) DESC" if cv_preferido else ""
+    params_cv = [codigo, cv_preferido] if cv_preferido else [codigo]
+
+    cur.execute(f"""
+        SELECT nombre_parte, rama, codigo_vehiculo, codigo_subgrupo, subgrupo
+        FROM catalogo_partes WHERE codigo_parte = %s {orden_cv} LIMIT 1
+    """, params_cv)
     r = cur.fetchone()
     if r:
+        _, cod_sub_extra = partir_nivel(r.get('subgrupo') or '')
+        sub_resuelto = (r.get('codigo_subgrupo') or '').strip() or cod_sub_extra or ''
         return dict(nombre=r['nombre_parte'] or codigo, rama=r['rama'], cv=r['codigo_vehiculo'],
-                    sub=r['codigo_subgrupo'], tipo='pieza')
+                    sub=sub_resuelto, tipo='pieza')
 
-    cur.execute("""
+    cur.execute(f"""
         SELECT subgrupo, rama, codigo_vehiculo FROM catalogo_partes
-        WHERE codigo_subgrupo = %s LIMIT 1
-    """, (codigo,))
+        WHERE (codigo_subgrupo = %s OR subgrupo LIKE '%%(' || %s || ')%%') {orden_cv} LIMIT 1
+    """, ([codigo, codigo, cv_preferido] if cv_preferido else [codigo, codigo]))
     r = cur.fetchone()
     if r:
         nombre, _ = partir_nivel(r['subgrupo'])
         return dict(nombre=nombre or codigo, rama=r['rama'], cv=r['codigo_vehiculo'], sub=codigo, tipo='subgrupo')
 
     if tiene_columna(cur, "catalogo_partes", "sub_subgrupo"):
-        cur.execute("""
-            SELECT sub_subgrupo, rama, codigo_vehiculo, codigo_subgrupo FROM catalogo_partes
-            WHERE sub_subgrupo LIKE %s LIMIT 1
-        """, (f"%({codigo})%",))
+        cur.execute(f"""
+            SELECT sub_subgrupo, subgrupo, rama, codigo_vehiculo, codigo_subgrupo FROM catalogo_partes
+            WHERE sub_subgrupo LIKE %s {orden_cv} LIMIT 1
+        """, ([f"%({codigo})%", cv_preferido] if cv_preferido else [f"%({codigo})%"]))
         r = cur.fetchone()
         if r:
+            _, cod_sub_extra = partir_nivel(r.get('subgrupo') or '')
+            sub_resuelto = (r.get('codigo_subgrupo') or '').strip() or cod_sub_extra or ''
             for nivel in (r['sub_subgrupo'] or "").split(" > "):
                 nombre, cod = partir_nivel(nivel)
                 if cod == codigo:
                     return dict(nombre=nombre, rama=r['rama'], cv=r['codigo_vehiculo'],
-                                sub=r['codigo_subgrupo'], tipo='contenedor')
+                                sub=sub_resuelto, tipo='contenedor')
+
+    if tabla_existe(cur, "c3d_bom") and tabla_existe(cur, "c3d_paquetes"):
+        cur.execute("""
+            SELECT COALESCE(NULLIF(b.nombre_en, ''), NULLIF(b.nombre_zh, ''), b.codigo_parte) AS nombre,
+                   p.rama, b.codigo_vehiculo, p.part_id
+            FROM c3d_bom b
+            JOIN c3d_paquetes p ON p.codigo_vehiculo = b.codigo_vehiculo AND p.carpeta = b.carpeta
+            WHERE b.codigo_parte = %s
+            LIMIT 1
+        """, (codigo,))
+        r = cur.fetchone()
+        if r:
+            return dict(nombre=solo_idioma_latino(r['nombre']) or codigo, rama=r['rama'] or '',
+                        cv=r['codigo_vehiculo'], sub=r['part_id'] or '', tipo='pieza')
 
     if tabla_existe(cur, "fotos_partes_galeria"):
         cur.execute("SELECT codigo_vehiculo, rama FROM fotos_partes_galeria WHERE codigo_parte = %s LIMIT 1", (codigo,))
@@ -652,9 +826,24 @@ def index():
     return render_template('index.html')
 
 
-@app.route('/api/vins')
-def api_vins():
-    with get_db() as cur:
+@app.route('/api/cache/limpiar', methods=['POST'])
+def api_limpiar_cache():
+    limpiar_cache_memoria()
+    return jsonify({'ok': True, 'mensaje': 'Caché en memoria limpiada'})
+
+
+def _cargar_vins_en_memoria(cur) -> list[dict]:
+    global _CACHE_VINS
+    if _CACHE_VINS is not None:
+        return _CACHE_VINS
+    if tabla_existe(cur, "flota_sidebar_cache"):
+        cur.execute("""
+            SELECT vin, placa, codigo_vehiculo, division, marca, sub_marca,
+                   modelo_bj, id_producto, modelo_comercial,
+                   linea_producto, rango_gvw, modelo_oficial
+            FROM flota_sidebar_cache
+        """)
+    else:
         col_placa = "v.placa" if tiene_columna(cur, "vehiculos_vin", "placa") else "'' AS placa"
         cur.execute(f"""
             SELECT v.vin,
@@ -665,34 +854,96 @@ def api_vins():
                    COALESCE(NULLIF(m.sub_marca, ''), NULLIF(m.marca, ''), NULLIF(v.modelo_comercial, ''), 'GENERAL') AS sub_marca,
                    COALESCE(NULLIF(m.modelo_bj, ''), '') AS modelo_bj,
                    COALESCE(NULLIF(m.id_producto, ''), NULLIF(v.codigo_vehiculo, ''), 'SIN ID') AS id_producto,
-                   COALESCE(NULLIF(v.modelo_comercial, ''), NULLIF(m.marca, ''), 'FOTON') AS modelo_comercial
+                   COALESCE(NULLIF(v.modelo_comercial, ''), NULLIF(m.marca, ''), 'FOTON') AS modelo_comercial,
+                   '' AS linea_producto, '' AS rango_gvw, '' AS modelo_oficial
             FROM vehiculos_vin v
             LEFT JOIN (
                 SELECT DISTINCT ON (UPPER(TRIM(vin))) 
-                       UPPER(TRIM(vin)) AS vin, 
-                       division, 
-                       marca, 
-                       sub_marca, 
-                       modelo_bj, 
-                       id_producto
+                       UPPER(TRIM(vin)) AS vin, division, marca, sub_marca, modelo_bj, id_producto
                 FROM vehiculos_maestro
                 WHERE vin IS NOT NULL AND vin <> ''
             ) m ON UPPER(TRIM(m.vin)) = UPPER(TRIM(v.vin))
             WHERE {FILTRO_VIN_V}
             ORDER BY division, marca, sub_marca, id_producto, v.vin
         """)
-        vins = cur.fetchall()
-    return jsonify(vins)
+    vins = [dict(r) for r in cur.fetchall()]
+    _MAPA_VIN.clear()
+    for v in vins:
+        _MAPA_VIN[v['vin']] = v
+    _CACHE_VINS = vins
+    return vins
+
+
+def precalentar_servidor():
+    """Pre-carga en una sola sesión el esquema, flota de VINs, fotos y filtros (~1s al iniciar)."""
+    global _buscador_listo, _precalentado_ok
+    if _precalentado_ok:
+        return
+    try:
+        with get_db(readonly=True) as cur:
+            cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
+            existentes = {r['table_name'] for r in cur.fetchall()}
+            for t in ("flota_sidebar_cache", "fotos_partes_galeria", "c3d_paquetes", "c3d_hojas", "c3d_bom",
+                      "diagramas_hojas", "diagramas_bom", "buscador_partes", "buscador_modelos", "buscador_pm"):
+                _CACHE_TABLAS[t] = (t in existentes)
+            if "buscador_partes" in existentes:
+                _buscador_listo = True
+            _cargar_vins_en_memoria(cur)
+            codigos_con_foto(cur)
+        _precalentado_ok = True
+        print(f"[CACHE] Pre-calentamiento listo: {len(_MAPA_VIN):,} VINs y {len(_CACHE_CON_FOTO or ()):,} códigos con foto en RAM.", flush=True)
+        if not os.environ.get("VERCEL"):
+            threading.Thread(target=_precalentar_arboles_background, daemon=True).start()
+    except Exception as e:
+        print(f"[WARN] Pre-calentamiento parcial: {e}", flush=True)
+
+
+@app.route('/api/vins')
+def api_vins():
+    global _CACHE_VINS_GZ
+    acepta_gz = "gzip" in request.headers.get("Accept-Encoding", "").lower()
+    if acepta_gz and _CACHE_VINS_GZ is not None:
+        return Response(
+            _CACHE_VINS_GZ,
+            mimetype="application/json",
+            headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+        )
+    if _CACHE_VINS is not None:
+        vins = _CACHE_VINS
+    else:
+        with get_db(readonly=True) as cur:
+            vins = _cargar_vins_en_memoria(cur)
+    resp = jsonify(vins)
+    if acepta_gz:
+        import gzip as _gz_v
+        _CACHE_VINS_GZ = _gz_v.compress(resp.get_data(), compresslevel=5)
+        return Response(
+            _CACHE_VINS_GZ,
+            mimetype="application/json",
+            headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+        )
+    return resp
 
 
 @app.route('/api/tree/<vin>')
 def api_tree(vin):
-    with get_db() as cur:
-        cur.execute("SELECT codigo_vehiculo FROM vehiculos_vin WHERE vin = %s LIMIT 1", (vin,))
-        fila_veh = cur.fetchone()
-        if not fila_veh:
-            return jsonify([])
-        codigo_vehiculo = fila_veh['codigo_vehiculo']
+    v_mem = _MAPA_VIN.get(vin)
+    cv_mem = v_mem['codigo_vehiculo'] if v_mem else None
+    if cv_mem and cv_mem in _CACHE_TREE_POR_CV:
+        return jsonify(_CACHE_TREE_POR_CV[cv_mem])
+
+    with get_db(readonly=True) as cur:
+        if cv_mem:
+            codigo_vehiculo = cv_mem
+        else:
+            cur.execute("SELECT codigo_vehiculo FROM vehiculos_vin WHERE vin = %s LIMIT 1", (vin,))
+            fila_veh = cur.fetchone()
+            if not fila_veh:
+                return jsonify([])
+            codigo_vehiculo = fila_veh['codigo_vehiculo']
+
+        if codigo_vehiculo in _CACHE_TREE_POR_CV:
+            return jsonify(_CACHE_TREE_POR_CV[codigo_vehiculo])
 
         con_diagrama = codigos_con_diagrama(cur, codigo_vehiculo)
         con_foto = codigos_con_foto(cur)
@@ -705,109 +956,176 @@ def api_tree(vin):
         """, (codigo_vehiculo,))
         partes = cur.fetchall()
 
-    def nodo(nombre, codigo=None, es_ensamble=False):
-        return {
+    resultado = _construir_nodos_arbol(partes, con_diagrama, con_foto)
+    _CACHE_TREE_POR_CV[codigo_vehiculo] = resultado
+    return jsonify(resultado)
+
+
+def _construir_nodos_arbol(partes, con_diagrama: set[str], con_foto: set[str]) -> list[dict]:
+    def nodo(nombre, codigo=None, es_ensamble=False, icono_sistema=None):
+        d = {
             'nombre': nombre,
             'codigo': codigo,
             'children': [],
             '_children_por_nombre': {},
+            '_piezas_vistas': set(),
             'es_ensamble': es_ensamble,
             'tiene_imagen': bool(codigo) and codigo in con_diagrama,
             'tiene_modelo_3d': False,
             'tiene_foto': bool(codigo) and codigo in con_foto,
         }
+        if icono_sistema:
+            d['icono_sistema'] = icono_sistema
+        return d
 
     ramas = {}
     for row in partes:
-        rama = row['rama']
+        rama_canonica, icono_cat = canonizar_rama(row['rama'])
         subgrupo = row['subgrupo']
         codigo_subgrupo = row['codigo_subgrupo']
         codigo_parte = row['codigo_parte']
         nombre_parte = row['nombre_parte']
         sub_subgrupo = row['sub_subgrupo'] or ''
 
-        if rama not in ramas:
-            ramas[rama] = nodo(rama, None, es_ensamble=True)
-        nodo_rama = ramas[rama]
+        if rama_canonica not in ramas:
+            ramas[rama_canonica] = nodo(rama_canonica, None, es_ensamble=True, icono_sistema=icono_cat)
+        nodo_rama = ramas[rama_canonica]
 
-        if subgrupo not in nodo_rama['_children_por_nombre']:
-            nombre_sub_limpio, cod_sub = partir_nivel(subgrupo)
-            nuevo_sub = nodo(nombre_sub_limpio or subgrupo, cod_sub or codigo_subgrupo, es_ensamble=True)
-            nodo_rama['_children_por_nombre'][subgrupo] = nuevo_sub
+        nombre_sub_limpio, cod_sub = partir_nivel(subgrupo)
+        cod_sub_efectivo = cod_sub or codigo_subgrupo
+        sub_key = cod_sub_efectivo or (nombre_sub_limpio or subgrupo or '').strip().lower()
+
+        if sub_key not in nodo_rama['_children_por_nombre']:
+            nuevo_sub = nodo(nombre_sub_limpio or subgrupo, cod_sub_efectivo, es_ensamble=True)
+            nodo_rama['_children_por_nombre'][sub_key] = nuevo_sub
             nodo_rama['children'].append(nuevo_sub)
-        nodo_subgrupo = nodo_rama['_children_por_nombre'][subgrupo]
+        nodo_subgrupo = nodo_rama['_children_por_nombre'][sub_key]
 
         nodo_actual = nodo_subgrupo
         if sub_subgrupo:
-            niveles = sub_subgrupo.split(' > ')
-            for nivel_str in niveles:
+            for nivel_str in sub_subgrupo.split(' > '):
                 nivel_str = nivel_str.strip()
                 if not nivel_str:
                     continue
-                if nivel_str not in nodo_actual['_children_por_nombre']:
-                    nombre_limpio, cod_nivel = partir_nivel(nivel_str)
+                nombre_limpio, cod_nivel = partir_nivel(nivel_str)
+                n_key = cod_nivel or (nombre_limpio or nivel_str).lower()
+                if n_key not in nodo_actual['_children_por_nombre']:
                     sub_nodo = nodo(nombre_limpio or nivel_str, cod_nivel, es_ensamble=True)
-                    nodo_actual['_children_por_nombre'][nivel_str] = sub_nodo
+                    nodo_actual['_children_por_nombre'][n_key] = sub_nodo
                     nodo_actual['children'].append(sub_nodo)
-                nodo_actual = nodo_actual['_children_por_nombre'][nivel_str]
+                nodo_actual = nodo_actual['_children_por_nombre'][n_key]
 
-        if codigo_parte:
+        if codigo_parte and codigo_parte not in nodo_actual['_piezas_vistas']:
+            nodo_actual['_piezas_vistas'].add(codigo_parte)
             nodo_actual['children'].append(nodo(nombre_parte or codigo_parte, codigo_parte, es_ensamble=False))
 
     def limpiar(n):
         n.pop('_children_por_nombre', None)
+        n.pop('_piezas_vistas', None)
         for hijo in n['children']:
             limpiar(hijo)
         return n
 
-    return jsonify([limpiar(r) for r in ramas.values()])
+    return [limpiar(r) for r in sorted(ramas.values(), key=lambda x: x['nombre'])]
+
+
+def _precalentar_arboles_background():
+    """Compila en segundo plano los árboles de todos los modelos en RAM (~15 ms para cualquier VIN)."""
+    try:
+        with get_db(readonly=True) as cur:
+            con_foto = codigos_con_foto(cur)
+            diag_por_cv: dict[str, set[str]] = {}
+            if tabla_existe(cur, "c3d_paquetes") and tabla_existe(cur, "c3d_hojas"):
+                cur.execute("""
+                    SELECT DISTINCT p.codigo_vehiculo, p.part_id
+                    FROM c3d_paquetes p
+                    JOIN c3d_hojas h ON h.codigo_vehiculo = p.codigo_vehiculo AND h.carpeta = p.carpeta
+                    WHERE h.ruta_svg <> '' AND p.part_id <> ''
+                """)
+                for r in cur.fetchall():
+                    diag_por_cv.setdefault(r['codigo_vehiculo'], set()).add(r['part_id'])
+
+            vins_por_cv: dict[str, int] = {}
+            for v in (_CACHE_VINS or []):
+                cv_v = v.get('codigo_vehiculo') or ''
+                vins_por_cv[cv_v] = vins_por_cv.get(cv_v, 0) + 1
+
+            cur.execute("""
+                SELECT codigo_vehiculo, rama, subgrupo, codigo_subgrupo, codigo_parte, nombre_parte, sub_subgrupo
+                FROM catalogo_partes
+                ORDER BY codigo_vehiculo, rama, subgrupo, sub_subgrupo, codigo_parte
+            """)
+            por_cv: dict[str, list] = {}
+            for row in cur.fetchall():
+                por_cv.setdefault(row['codigo_vehiculo'], []).append(row)
+
+            for cv_k, filas_cv in por_cv.items():
+                diags = diag_por_cv.get(cv_k, set())
+                _CACHE_TREE_POR_CV[cv_k] = _construir_nodos_arbol(filas_cv, diags, con_foto)
+                piezas_set = {f['codigo_parte'] for f in filas_cv if f['codigo_parte']}
+                subs_set = {(f['codigo_subgrupo'] or f['subgrupo']) for f in filas_cv}
+                _CACHE_STATS_CV[cv_k] = {
+                    'vins_mismo_modelo': vins_por_cv.get(cv_k, 1),
+                    'subgrupos_total': len(subs_set),
+                    'diagramas_disponibles': len(diags),
+                    'piezas_con_foto': len(piezas_set & con_foto),
+                    'piezas_total': len(piezas_set),
+                }
+        print(f"[CACHE] {len(_CACHE_TREE_POR_CV)} árboles completos de modelos pre-compilados en RAM.", flush=True)
+    except Exception as e:
+        print(f"[WARN] Pre-compilación background de árboles: {e}", flush=True)
 
 
 @app.route('/api/vehiculo/<vin>')
 def api_vehiculo(vin):
-    with get_db() as cur:
-        col_placa = "v.placa" if tiene_columna(cur, "vehiculos_vin", "placa") else "'' AS placa"
-        cur.execute(f"""
-            SELECT v.vin, {col_placa}, v.codigo_vehiculo,
-                   COALESCE(NULLIF(v.modelo_comercial, ''), NULLIF(v.marca, ''), 'Sin nombre comercial') AS modelo_comercial,
-                   COALESCE(m.modelo_bj, '') AS modelo_bj,
-                   COALESCE(m.division, '') AS division,
-                   COALESCE(m.linea_producto_es, '') AS linea_producto,
-                   COALESCE(m.rango_gvw, '') AS rango_gvw,
-                   COALESCE(m.modelo_oficial, '') AS modelo_oficial,
-                   COALESCE(m.id_producto, '') AS id_producto
-            FROM vehiculos_vin v
-            LEFT JOIN vehiculos_maestro m ON m.vin = v.vin
-            WHERE v.vin = %s LIMIT 1
-        """, (vin,))
-        v = cur.fetchone()
+    v = _MAPA_VIN.get(vin)
+    if v and v['codigo_vehiculo'] in _CACHE_STATS_CV:
+        return jsonify({**v, **_CACHE_STATS_CV[v['codigo_vehiculo']]})
+    with get_db(readonly=True) as cur:
         if not v:
-            return jsonify({'error': 'VIN no encontrado'}), 404
+            col_placa = "v.placa" if tiene_columna(cur, "vehiculos_vin", "placa") else "'' AS placa"
+            cur.execute(f"""
+                SELECT v.vin, {col_placa}, v.codigo_vehiculo,
+                       COALESCE(NULLIF(v.modelo_comercial, ''), NULLIF(v.marca, ''), 'Sin nombre comercial') AS modelo_comercial,
+                       COALESCE(m.modelo_bj, '') AS modelo_bj,
+                       COALESCE(m.division, '') AS division,
+                       COALESCE(m.linea_producto_es, '') AS linea_producto,
+                       COALESCE(m.rango_gvw, '') AS rango_gvw,
+                       COALESCE(m.modelo_oficial, '') AS modelo_oficial,
+                       COALESCE(m.id_producto, '') AS id_producto
+                FROM vehiculos_vin v
+                LEFT JOIN vehiculos_maestro m ON m.vin = v.vin
+                WHERE v.vin = %s LIMIT 1
+            """, (vin,))
+            row_v = cur.fetchone()
+            if not row_v:
+                return jsonify({'error': 'VIN no encontrado'}), 404
+            v = dict(row_v)
+
         cv = v['codigo_vehiculo']
+        stats = _CACHE_STATS_CV.get(cv)
+        if not stats:
+            cur.execute(f"SELECT COUNT(*) AS total FROM vehiculos_vin WHERE codigo_vehiculo = %s AND {FILTRO_VIN}", (cv,))
+            compartidos = cur.fetchone()['total']
 
-        cur.execute(f"SELECT COUNT(*) AS total FROM vehiculos_vin WHERE codigo_vehiculo = %s AND {FILTRO_VIN}", (cv,))
-        compartidos = cur.fetchone()['total']
+            cur.execute("""
+                SELECT COUNT(DISTINCT COALESCE(NULLIF(codigo_subgrupo, ''), subgrupo)) AS subgrupos,
+                       ARRAY_AGG(DISTINCT codigo_parte) FILTER (WHERE codigo_parte <> '') AS piezas
+                FROM catalogo_partes WHERE codigo_vehiculo = %s
+            """, (cv,))
+            agg = cur.fetchone()
+            piezas_modelo = set(agg['piezas'] or [])
+            con_foto_global = codigos_con_foto(cur)
+            stats = {
+                'vins_mismo_modelo': compartidos,
+                'subgrupos_total': agg['subgrupos'] or 0,
+                'diagramas_disponibles': len(codigos_con_diagrama(cur, cv)),
+                'piezas_con_foto': len(piezas_modelo & con_foto_global),
+                'piezas_total': len(piezas_modelo),
+            }
+            _CACHE_STATS_CV[cv] = stats
 
-        cur.execute("SELECT COUNT(DISTINCT codigo_subgrupo) AS total FROM catalogo_partes WHERE codigo_vehiculo = %s", (cv,))
-        total_subgrupos = cur.fetchone()['total']
-
-        cur.execute("SELECT COUNT(DISTINCT codigo_parte) AS total FROM catalogo_partes WHERE codigo_vehiculo = %s AND codigo_parte != ''", (cv,))
-        total_piezas = cur.fetchone()['total']
-
-        with_diag = len(codigos_con_diagrama(cur, cv))
-        con_foto_global = codigos_con_foto(cur)
-
-        cur.execute("SELECT DISTINCT codigo_parte FROM catalogo_partes WHERE codigo_vehiculo = %s AND codigo_parte != ''", (cv,))
-        piezas_modelo = {r['codigo_parte'] for r in cur.fetchall()}
-
-    return jsonify({
-        **dict(v),
-        'vins_mismo_modelo': compartidos,
-        'subgrupos_total': total_subgrupos,
-        'diagramas_disponibles': with_diag,
-        'piezas_con_foto': len(piezas_modelo & con_foto_global),
-        'piezas_total': total_piezas,
-    })
+    return jsonify({**v, **stats})
 
 
 @app.route('/api/parte/<codigo>')
@@ -816,52 +1134,91 @@ def api_parte(codigo):
     cv_param = request.args.get('cv', '').strip()
     view_param = request.args.get('view_id', '').strip()
 
-    with get_db() as cur:
-        info = resolver_codigo(cur, codigo)
-        if not info:
-            return jsonify({'error': 'Pieza no encontrada'}), 404
+    if vin_param and not cv_param and vin_param in _MAPA_VIN:
+        cv_param = _MAPA_VIN[vin_param]['codigo_vehiculo']
 
+    cache_key = (codigo, cv_param, view_param)
+    if cache_key in _CACHE_PARTE:
+        return jsonify(_CACHE_PARTE[cache_key])
+
+    with get_db(readonly=True) as cur:
         if vin_param and not cv_param:
             cur.execute("SELECT codigo_vehiculo FROM vehiculos_vin WHERE vin = %s LIMIT 1", (vin_param,))
             r_vin = cur.fetchone()
             if r_vin:
                 cv_param = r_vin['codigo_vehiculo']
 
+        info = resolver_codigo(cur, codigo, cv_preferido=cv_param)
+        if not info:
+            return jsonify({'error': 'Pieza no encontrada'}), 404
+
         cv_activo = cv_param or info.get('cv') or ""
-        modelos = modelos_del_codigo(cur, codigo, info)
+        info_ctx = {**info, 'cv': cv_activo}
+
+        # Conteo ultrarrápido desde índice buscador_pm + buscador_modelos (sin escanear catalogo_partes)
         vins_count, modelos_count, apariciones_list = 0, 0, []
-        if modelos:
-            cur.execute(f"SELECT COUNT(*) AS total FROM vehiculos_vin WHERE codigo_vehiculo = ANY(%s) AND {FILTRO_VIN}", (modelos,))
-            vins_count = cur.fetchone()['total']
+        if tabla_existe(cur, "buscador_pm") and tabla_existe(cur, "buscador_modelos"):
+            cur.execute("""
+                SELECT COALESCE(SUM(bm.n_vins_real), 0) AS total_vins,
+                       COUNT(DISTINCT bm.comercial) AS total_modelos
+                FROM (SELECT DISTINCT codigo_vehiculo FROM buscador_pm WHERE codigo = %s) pm
+                JOIN buscador_modelos bm ON bm.codigo_vehiculo = pm.codigo_vehiculo
+            """, (codigo,))
+            rc = cur.fetchone()
+            vins_count = int(rc['total_vins'] or 0)
+            modelos_count = int(rc['total_modelos'] or 0)
 
-            cur.execute(f"SELECT COUNT(DISTINCT modelo_comercial) AS total FROM vehiculos_vin WHERE codigo_vehiculo = ANY(%s)", (modelos,))
-            modelos_count = cur.fetchone()['total']
-
-            cur.execute(f"SELECT vin FROM vehiculos_vin WHERE codigo_vehiculo = ANY(%s) AND {FILTRO_VIN} LIMIT 5", (modelos,))
-            apariciones_list = [{'vin': a['vin'], 'rama': info.get('rama') or ''} for a in cur.fetchall()]
-
-        truncadas = len(apariciones_list) >= 5
+        truncadas = vins_count > 5
         imagen_urls = urls_fotos(cur, codigo)
-        diagramas = diagramas_c3d(cur, codigo, info)
-        n_hojas = contar_hojas(cur, codigo)
+        subgrupo_cod = info.get('sub') or codigo
+
+        diagramas = diagramas_c3d(cur, codigo, info_ctx)
+        codigo_diagrama_padre = codigo
+        if not diagramas and subgrupo_cod and subgrupo_cod != codigo:
+            diagramas = diagramas_c3d(cur, subgrupo_cod, info_ctx)
+            if diagramas:
+                codigo_diagrama_padre = subgrupo_cod
+        if not diagramas and info.get('cv') and info.get('cv') != cv_activo:
+            diagramas = diagramas_c3d(cur, subgrupo_cod, info)
+            if diagramas:
+                codigo_diagrama_padre = subgrupo_cod
+
+        n_hojas = len(diagramas)
 
         ferreteria_asociada = []
-        subgrupo_cod = info.get('sub') or codigo
-        if subgrupo_cod:
+        if subgrupo_cod and cv_activo:
             cur.execute("""
                 SELECT DISTINCT codigo_parte, nombre_parte
                 FROM catalogo_partes
-                WHERE codigo_subgrupo = %s
-                  AND (codigo_parte ~ '^[QSL][0-9]' OR nombre_parte ILIKE '%%perno%%' OR nombre_parte ILIKE '%%tornillo%%' OR nombre_parte ILIKE '%%arandela%%')
+                WHERE codigo_vehiculo = %s
+                  AND codigo_subgrupo = %s
+                  AND (codigo_parte ~ '^[QSL][0-9]' OR nombre_parte ILIKE '%%perno%%' OR nombre_parte ILIKE '%%tornillo%%' OR nombre_parte ILIKE '%%arandela%%' OR nombre_parte ILIKE '%%bolt%%' OR nombre_parte ILIKE '%%nut%%' OR nombre_parte ILIKE '%%screw%%' OR nombre_parte ILIKE '%%washer%%')
                   AND codigo_parte <> %s
                 LIMIT 6
-            """, (subgrupo_cod, codigo))
+            """, (cv_activo, subgrupo_cod, codigo))
             ferreteria_asociada = cur.fetchall()
 
-        bom_items = obtener_bom_subgrupo(cur, subgrupo_cod, cv_activo, view_param)
+        bom_items = obtener_bom_subgrupo(cur, subgrupo_cod, cv_activo, view_param or "__ALL__")
+        if not bom_items and info.get('cv') and info.get('cv') != cv_activo:
+            bom_items = obtener_bom_subgrupo(cur, subgrupo_cod, info['cv'], view_param or "__ALL__")
 
-    return jsonify({
+        callout_pieza = ""
+        view_pieza = ""
+        for b in bom_items:
+            if (b.get('codigo_parte') or '').strip().upper() == codigo.strip().upper():
+                callout_pieza = str(b.get('callout') or '')
+                vistas_b = b.get('vistas') or []
+                view_pieza = vistas_b[0] if vistas_b else (b.get('view_id') or '')
+                break
+
+    rama_limpia, _ = canonizar_rama(info.get('rama') or '')
+    resp_obj = {
         'codigo': codigo,
+        'tipo_item': info.get('tipo', 'pieza'),
+        'rama': rama_limpia,
+        'subgrupo_codigo': codigo_diagrama_padre if diagramas else subgrupo_cod,
+        'callout_pieza': callout_pieza,
+        'view_pieza': view_pieza,
         'nombres': [info['nombre']],
         'ediciones': [],
         'estados': [],
@@ -875,7 +1232,11 @@ def api_parte(codigo):
         'apariciones_truncadas': truncadas,
         'hojas': n_hojas,
         'bom': bom_items
-    })
+    }
+    if len(_CACHE_PARTE) > 1500:
+        _CACHE_PARTE.clear()
+    _CACHE_PARTE[cache_key] = resp_obj
+    return jsonify(resp_obj)
 
 
 @app.route('/api/bom/<codigo>')
@@ -895,6 +1256,9 @@ def api_bom(codigo):
 
 @app.route('/api/filtros')
 def api_filtros():
+    global _CACHE_FILTROS
+    if _CACHE_FILTROS is not None:
+        return jsonify(_CACHE_FILTROS)
     asegurar_buscador()
     with get_db() as cur:
         cur.execute("""
@@ -915,7 +1279,8 @@ def api_filtros():
         cur.execute("SELECT DISTINCT rama FROM buscador_pm WHERE rama <> '' ORDER BY rama")
         ramas = [r['rama'] for r in cur.fetchall()]
 
-    return jsonify({'comerciales': comerciales, 'ramas': ramas})
+    _CACHE_FILTROS = {'comerciales': comerciales, 'ramas': ramas}
+    return jsonify(_CACHE_FILTROS)
 
 
 @app.route('/api/buscar')
@@ -940,7 +1305,7 @@ def api_buscar():
         return jsonify(vacio)
 
     qn = normalizar_codigo(q)
-    with get_db() as cur:
+    with get_db(readonly=True) as cur:
         cvs = None
         if comercial or modelo:
             cur.execute("""
@@ -955,8 +1320,8 @@ def api_buscar():
         condiciones = ["1=1"]
         params = []
         if qn:
-            condiciones.append("(p.norm ILIKE %s || '%%' OR p.nombre ILIKE '%%' || %s || '%%' OR similarity(p.norm, %s) > 0.4)")
-            params.extend([qn, q, qn])
+            condiciones.append("(p.norm ILIKE '%%' || %s || '%%' OR p.nombre ILIKE '%%' || %s || '%%')")
+            params.extend([qn, q])
         if solo_foto:
             condiciones.append("p.tiene_foto = 1")
         if cvs is not None or rama or solo_diag:
@@ -972,31 +1337,30 @@ def api_buscar():
             condiciones.append(f"EXISTS (SELECT 1 FROM buscador_pm pm WHERE {' AND '.join(subcond)})")
 
         where_clause = " AND ".join(condiciones)
-        cur.execute(f"SELECT COUNT(*) AS total FROM buscador_partes p WHERE {where_clause}", params)
-        total = cur.fetchone()['total']
-
         offset = (page - 1) * per_page
         cur.execute(f"""
-            SELECT p.codigo, p.nombre, p.tipo, p.rama, p.tiene_foto
+            SELECT p.codigo, p.nombre, p.tipo, p.rama, p.tiene_foto,
+                   COUNT(*) OVER() AS total_full
             FROM buscador_partes p
             WHERE {where_clause}
             ORDER BY (p.norm = %s) DESC, (p.norm ILIKE %s || '%%') DESC, p.codigo
             LIMIT %s OFFSET %s
         """, params + [qn, qn, per_page, offset])
         pagina = cur.fetchall()
+        total = pagina[0]['total_full'] if pagina else 0
 
         vins = []
         q_vin = re.sub(r"[^A-Za-z0-9]", "", q).upper()
-        if page == 1 and len(q_vin) >= 4 and " " not in q:
-            cur.execute(f"""
-                SELECT v.vin, v.codigo_vehiculo, m.comercial, COALESCE(vm.modelo_bj, '') AS modelo_bj
-                FROM vehiculos_vin v
-                LEFT JOIN buscador_modelos m ON m.codigo_vehiculo = v.codigo_vehiculo
-                LEFT JOIN vehiculos_maestro vm ON vm.vin = v.vin
-                WHERE {FILTRO_VIN_V} AND (UPPER(v.vin) LIKE %s OR UPPER(v.placa) LIKE %s)
-                ORDER BY (UPPER(v.vin) = %s) DESC, v.vin LIMIT 25
-            """, (f"%{q_vin}%", f"%{q_vin}%", q_vin))
-            vins = [{'vin': r['vin'], 'codigo_vehiculo': r['codigo_vehiculo'], 'comercial': f"{r['comercial']} {r['modelo_bj']}".strip()} for r in cur.fetchall()]
+        if page == 1 and len(q_vin) >= 4 and " " not in q and _CACHE_VINS:
+            for vm in _CACHE_VINS:
+                if q_vin in vm['vin'].upper() or q_vin in (vm.get('placa') or '').upper():
+                    vins.append({
+                        'vin': vm['vin'],
+                        'codigo_vehiculo': vm['codigo_vehiculo'],
+                        'comercial': f"{vm['modelo_comercial']} {vm['modelo_bj']}".strip()
+                    })
+                    if len(vins) >= 25:
+                        break
 
         codigos_pag = [p['codigo'] for p in pagina]
         pm_por_codigo = {}
@@ -1110,6 +1474,9 @@ def api_hojas(codigo):
 # ============================================================================
 @app.route('/api/maestro/filtros')
 def api_maestro_filtros():
+    global _CACHE_MAESTRO_FILTROS
+    if _CACHE_MAESTRO_FILTROS is not None:
+        return jsonify(_CACHE_MAESTRO_FILTROS)
     with get_db() as cur:
         cur.execute("""
             SELECT DISTINCT division FROM vehiculos_maestro 
@@ -1129,11 +1496,12 @@ def api_maestro_filtros():
         """)
         marcas = [r['marca'] for r in cur.fetchall()]
 
-    return jsonify({
+    _CACHE_MAESTRO_FILTROS = {
         'divisiones': divisiones,
         'modelos_bj': modelos_bj,
         'marcas': marcas
-    })
+    }
+    return jsonify(_CACHE_MAESTRO_FILTROS)
 
 
 @app.route('/api/maestro/buscar')
@@ -1177,22 +1545,41 @@ def api_maestro_buscar():
 
     where_sql = " AND ".join(condiciones)
 
-    with get_db() as cur:
-        cur.execute(f"SELECT COUNT(*) AS total FROM vehiculos_maestro m WHERE {where_sql}", params)
-        total = cur.fetchone()['total']
+    with get_db(readonly=True) as cur:
+        if where_sql == "1=1":
+            if getattr(app, "_maestro_total_cache", None) is None:
+                cur.execute("SELECT COUNT(*) AS total FROM vehiculos_maestro")
+                app._maestro_total_cache = cur.fetchone()['total']
+            total = app._maestro_total_cache
+            cur.execute("""
+                SELECT m.id, m.vin, m.estado_vin, m.id_producto, m.marca, m.sub_marca,
+                       m.linea_producto_es, m.rango_gvw, m.division, m.modelo_bj,
+                       m.modelo_oficial, COALESCE(m.vins_mismo_id, 0)::integer AS vins_mismo_id
+                FROM vehiculos_maestro m
+                ORDER BY m.id ASC
+                LIMIT %s OFFSET %s
+            """, [per_page, offset])
+            filas_raw = cur.fetchall()
+        else:
+            cur.execute(f"""
+                SELECT m.id, m.vin, m.estado_vin, m.id_producto, m.marca, m.sub_marca,
+                       m.linea_producto_es, m.rango_gvw, m.division, m.modelo_bj,
+                       m.modelo_oficial, COALESCE(m.vins_mismo_id, 0)::integer AS vins_mismo_id,
+                       COUNT(*) OVER() AS total_full
+                FROM vehiculos_maestro m
+                WHERE {where_sql}
+                ORDER BY m.id ASC
+                LIMIT %s OFFSET %s
+            """, params + [per_page, offset])
+            filas_raw = cur.fetchall()
+            total = filas_raw[0]['total_full'] if filas_raw else 0
 
-        cur.execute(f"""
-            SELECT m.id, m.vin, m.estado_vin, m.id_producto, m.marca, m.sub_marca,
-                   m.linea_producto_es, m.rango_gvw, m.division, m.modelo_bj,
-                   m.modelo_oficial, m.vins_mismo_id,
-                   (v.vin IS NOT NULL) AS tiene_catalogo_epc
-            FROM vehiculos_maestro m
-            LEFT JOIN vehiculos_vin v ON v.vin = m.vin
-            WHERE {where_sql}
-            ORDER BY m.id ASC
-            LIMIT %s OFFSET %s
-        """, params + [per_page, offset])
-        filas = cur.fetchall()
+    filas = []
+    for r in filas_raw:
+        d = dict(r)
+        d.pop('total_full', None)
+        d['tiene_catalogo_epc'] = bool(d.get('vin') and d['vin'] in _MAPA_VIN)
+        filas.append(d)
 
     return jsonify({
         'total': total,
@@ -1206,194 +1593,263 @@ def api_maestro_buscar():
 # ============================================================================
 # RUTAS DE ARCHIVOS ESTÁTICOS Y FOTOGRAFÍAS (RESILIENTES)
 # ============================================================================
+# ============================================================================
+# CLIENTE OBJECT STORAGE: SUPABASE STORAGE CDN + FALLBACK S3 (24/7 SIN PC LOCAL)
+# ============================================================================
+import gzip
+import re as _re_supa
+import boto3
+from botocore.config import Config as BotoConfig
+from flask import redirect, Response
+import httpx as _httpx
+
+_s3_client = None
+_http_media_client = None
+_presigned_cache: dict[str, tuple[float, str]] = {}
+FORZAR_CLOUD_MEDIA = os.environ.get("FORZAR_CLOUD_MEDIA", "0").strip() == "1"
+
+
+def _detectar_supabase_url() -> str:
+    explicit = os.environ.get("SUPABASE_URL", "").strip().strip('"').rstrip("/")
+    if explicit:
+        return explicit
+    supa_db = os.environ.get("SUPABASE_DATABASE_URL", "").strip()
+    m = _re_supa.search(r"postgres\.([a-z0-9]{15,30})", supa_db)
+    if m:
+        return f"https://{m.group(1)}.supabase.co"
+    return ""
+
+
+SUPABASE_URL = _detectar_supabase_url()
+SUPABASE_STORAGE_BUCKET = os.environ.get("SUPABASE_STORAGE_BUCKET", "foton-epc").strip().strip('"')
+SUPABASE_STORAGE_ENABLED = (
+    os.environ.get("SUPABASE_STORAGE_ENABLED", "").strip() == "1"
+    or bool(os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip())
+)
+
+R2_PUBLIC_URL = os.environ.get("R2_PUBLIC_URL", "").strip().strip('"').rstrip("/")
+S3_BUCKET = (
+    os.environ.get("R2_BUCKET_NAME")
+    or os.environ.get("S3_BUCKET_NAME")
+    or ("foton-epc" if os.environ.get("R2_ENDPOINT_URL") else "assets")
+).strip().strip('"')
+
+
+def get_http_media_client():
+    global _http_media_client
+    if _http_media_client is None:
+        _http_media_client = _httpx.Client(timeout=15.0, follow_redirects=True)
+    return _http_media_client
+
+
+def get_s3_client():
+    global _s3_client
+    if _s3_client is None:
+        ep = (os.environ.get("R2_ENDPOINT_URL") or os.environ.get("AWS_ENDPOINT_URL_S3") or "").strip().strip('"')
+        ak = (os.environ.get("R2_ACCESS_KEY_ID") or os.environ.get("AWS_ACCESS_KEY_ID") or "").strip().strip('"')
+        sk = (os.environ.get("R2_SECRET_ACCESS_KEY") or os.environ.get("AWS_SECRET_ACCESS_KEY") or "").strip().strip('"')
+        reg = (os.environ.get("AWS_REGION") or "auto").strip().strip('"')
+        if "r2.cloudflarestorage.com" in ep.lower():
+            reg = "auto"
+        if ep and ak and sk:
+            _s3_client = boto3.client(
+                "s3",
+                endpoint_url=ep,
+                aws_access_key_id=ak,
+                aws_secret_access_key=sk,
+                region_name=reg,
+                config=BotoConfig(s3={"addressing_style": "path"}, signature_version="s3v4"),
+            )
+    return _s3_client
+
+
+def _url_supabase_public(key: str) -> str:
+    return f"{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_STORAGE_BUCKET}/{key.lstrip('/')}"
+
+
+def _url_cloud_objeto(s3_key: str) -> str | None:
+    if R2_PUBLIC_URL:
+        return f"{R2_PUBLIC_URL}/{s3_key}"
+    s3 = get_s3_client()
+    if not s3:
+        return None
+    import time as _t
+    ahora = _t.time()
+    cached = _presigned_cache.get(s3_key)
+    if cached and cached[0] > ahora:
+        return cached[1]
+    url = s3.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": S3_BUCKET, "Key": s3_key},
+        ExpiresIn=86400,
+    )
+    if len(_presigned_cache) > 10000:
+        _presigned_cache.clear()
+    _presigned_cache[s3_key] = (ahora + 80000, url)
+    return url
+
+
+def _resolver_archivo_seguro(base_dir: Path, subpath: str) -> Path | None:
+    if FORZAR_CLOUD_MEDIA:
+        return None
+    try:
+        base_res = base_dir.resolve()
+        target = (base_res / subpath).resolve()
+        target.relative_to(base_res)
+        if target.exists() and target.is_file():
+            return target
+    except (ValueError, OSError):
+        return None
+    return None
+
+
 @app.route('/diagramas/<path:subpath>')
 def serve_diagrama(subpath):
-    target = DIAGRAMAS_DIR / subpath
-    if target.exists():
+    target = _resolver_archivo_seguro(DIAGRAMAS_DIR, subpath)
+    if target:
         return send_from_directory(target.parent, target.name)
+    url = _url_cloud_objeto(f"diagramas/{subpath}")
+    if url:
+        return redirect(url)
     return jsonify({"error": "Diagrama no encontrado", "ruta": subpath}), 404
 
 
 @app.route('/c3d/<path:subpath>')
 def serve_c3d(subpath):
-    target = C3D_DIR / subpath
-    if target.exists():
+    mimetype = "image/svg+xml" if subpath.lower().endswith(".svg") else "application/xml"
+    if subpath in _CACHE_SVG_BYTES:
+        return Response(_CACHE_SVG_BYTES[subpath], mimetype=mimetype, headers={"Cache-Control": "public, max-age=604800"})
+
+    target = _resolver_archivo_seguro(C3D_DIR, subpath)
+    if target:
         return send_from_directory(target.parent, target.name)
+
+    if SUPABASE_URL and SUPABASE_STORAGE_ENABLED:
+        cli = get_http_media_client()
+        for suf in (".gz", ""):
+            try:
+                r = cli.get(_url_supabase_public(f"c3d/{subpath}{suf}"))
+                if r.status_code == 200:
+                    contenido = r.content
+                    if suf == ".gz" or contenido[:2] == b"\x1f\x8b":
+                        contenido = gzip.decompress(contenido)
+                    if len(_CACHE_SVG_BYTES) > 60:
+                        _CACHE_SVG_BYTES.clear()
+                    _CACHE_SVG_BYTES[subpath] = contenido
+                    return Response(contenido, mimetype=mimetype, headers={"Cache-Control": "public, max-age=604800"})
+            except Exception:
+                pass
+
+    s3 = get_s3_client()
+    if s3:
+        try:
+            obj = s3.get_object(Bucket=S3_BUCKET, Key=f"c3d/{subpath}")
+            contenido = obj["Body"].read()
+            if obj.get("ContentEncoding") == "gzip" or contenido[:2] == b"\x1f\x8b":
+                contenido = gzip.decompress(contenido)
+            return Response(contenido, mimetype=mimetype, headers={"Cache-Control": "public, max-age=604800"})
+        except Exception as e:
+            return jsonify({"error": f"Plano C3D no encontrado en Object Storage: {e}", "ruta": subpath}), 404
     return jsonify({"error": "Plano C3D no encontrado", "ruta": subpath}), 404
 
 
 @app.route('/fotos/<path:subpath>')
 def serve_foto(subpath):
-    target = FOTOS_PARTES_DIR / subpath
-    if target.exists() and target.is_file():
+    target = _resolver_archivo_seguro(FOTOS_PARTES_DIR, subpath)
+    if target:
         return send_from_directory(target.parent, target.name)
 
     nombre_archivo = Path(subpath).name
-    coincidencias = list(FOTOS_PARTES_DIR.glob(f"**/{nombre_archivo}"))
-    if coincidencias:
-        return send_from_directory(coincidencias[0].parent, coincidencias[0].name)
+    if SUPABASE_URL and SUPABASE_STORAGE_ENABLED:
+        stem = Path(nombre_archivo).stem
+        return redirect(_url_supabase_public(f"fotos_unicas/{stem}.webp"))
 
-    escritorio_fotos = Path.home() / "OneDrive - CIBERTEC" / "Escritorio" / "resultados_epc" / "fotos_partes"
-    if escritorio_fotos.exists():
-        t2 = escritorio_fotos / subpath
-        if t2.exists() and t2.is_file():
-            return send_from_directory(t2.parent, t2.name)
-        coincidencias2 = list(escritorio_fotos.glob(f"**/{nombre_archivo}"))
-        if coincidencias2:
-            return send_from_directory(coincidencias2[0].parent, coincidencias2[0].name)
-
+    url = _url_cloud_objeto(f"fotos_unicas/{nombre_archivo}")
+    if url:
+        return redirect(url)
+    if not FORZAR_CLOUD_MEDIA and FOTOS_PARTES_DIR.exists():
+        coincidencias = list(FOTOS_PARTES_DIR.glob(f"**/{nombre_archivo}"))
+        if coincidencias:
+            return send_from_directory(coincidencias[0].parent, coincidencias[0].name)
     return jsonify({"error": "Foto no encontrada", "solicitada": subpath}), 404
 
 
 # ============================================================================
-# AGENTE CATALOGADOR FOTON (GEMINI 3.8 FLASH)
+# COPILOT Y MAESTRO CATALOGADOR IA FOTON (MULTI-HERRAMIENTA)
 # ============================================================================
-_gemini_client = None
-
-def get_gemini_client():
-    global _gemini_client
-    if _gemini_client is None:
-        api_key = os.environ.get("GEMINI_API_KEY")
-        _gemini_client = genai.Client(api_key=api_key)
-    return _gemini_client
+from epc_agente_ia import ejecutar_consulta_agente, construir_catalogo_modelos_resumen
 
 
-SYSTEM_INSTRUCTION_FOTON = """
-Eres el Especialista Técnico y Maestro Catalogador de Repuestos para FOTON y vehículos comerciales pesados chinos.
-Tu trabajo es interpretar solicitudes de talleres mecánicos, utilizar tus herramientas para buscar en la base de datos PostgreSQL real del EPC, identificar el código OEM exacto y desglosar fijaciones y kits asociados con precisión milimétrica.
-
-MAPA DE SERIES Y DIVISIONES:
-- MINICAR: Miler, TM (BJ1030), Gratour.
-- LIVIANOS: Aumark C, S, E, TX, FL (BJ1043, BJ1078, BJ1108, BJ1065, BJ1049, BJ1088, BJ1129, etc.).
-- PASAJEROS / PICKUPS: Tunland E, S, G, V (BJ2037); Toano; View CS2.
-- PESADOS: Auman EST, EST-A, ETX, GTL (BJ4269, BJ4253, BJ4259, BJ3259, etc.).
-
-TRADUCCIÓN DE TALLER:
-- "Zuncho / cincho de tanque" -> Correa de tanque de combustible (L0110 / L1110)
-- "Bombín auxiliar de embrague" -> Cilindro esclavo (rama 162)
-- "Bomba principal / servo embrague" -> Cilindro maestro / servoasistencia (rama 163)
-- "Perno capuchino / perno de muelle" -> Pin de resorte / ballesta (S1295 / L0295)
-- "Terminal de dirección" -> Rótula / barra de acoplamiento (rama 300 / 340)
-
-REGLAS DE OPERACIÓN:
-1. Usa 'tool_buscar_en_bd' para rastrear números de parte OEM y ferretería (pernos serie Q184, tuercas Q320, retenes).
-2. Si el usuario solicita un despiece o sistema completo, usa 'tool_piezas_de_subgrupo' para obtener todos los ítems del subgrupo.
-3. No inventes códigos: básate estrictamente en los códigos retornados por las herramientas.
-4. Devuelve SIEMPRE la respuesta siguiendo estrictamente esta estructura:
-
-1. LOCALIZACIÓN TÉCNICA
-   - Modelo / Serie:
-   - Sistema:
-   - Subgrupo:
-
-2. DETALLE DE REPUESTO SOLICITADO
-   - Nombre Comercial / Taller:
-   - Nombre Oficial Catálogo:
-   - Código OEM de Parte:
-
-3. COMPONENTES ASOCIADOS / ELEMENTOS DE FIJACIÓN (VENTA CRUZADA)
-   - [Pernos Q, abrazaderas, retenes o arandelas devueltas por la base de datos]
-
-4. NOTA DE MONTAJE Y ADVERTENCIA
-   - [Lado LH/RH, rosca, torque o aclaraciones técnicas]
-"""
-
-
-def tool_buscar_en_bd(termino: str, modelo_comercial: str = "") -> list:
-    with get_db() as cur:
-        termino_clean = normalizar_codigo(termino)
-        mc = (modelo_comercial or "").strip()
-        cur.execute("""
-            SELECT DISTINCT p.codigo AS codigo_parte, p.nombre AS nombre_parte, p.rama,
-                   COALESCE(pm.codigo_vehiculo, '') AS codigo_vehiculo
-            FROM buscador_partes p
-            LEFT JOIN buscador_pm pm ON pm.codigo = p.codigo
-            LEFT JOIN buscador_modelos bm ON bm.codigo_vehiculo = pm.codigo_vehiculo
-            WHERE (p.norm ILIKE %s || '%%' 
-               OR p.nombre ILIKE '%%' || %s || '%%'
-               OR similarity(p.norm, %s) > 0.4)
-              AND (%s = '' OR bm.comercial ILIKE '%%' || %s || '%%' OR bm.modelo_bj ILIKE '%%' || %s || '%%')
-            LIMIT 10
-        """, (termino_clean, termino, termino_clean, mc, mc, mc))
-        filas = cur.fetchall()
-    return [dict(f) for f in filas]
-
-
-def tool_piezas_de_subgrupo(codigo_subgrupo: str) -> list:
-    with get_db() as cur:
-        cur.execute("""
-            SELECT codigo_parte, nombre_parte, rama
-            FROM catalogo_partes
-            WHERE codigo_subgrupo = %s
-            LIMIT 15
-        """, (codigo_subgrupo,))
-        filas = cur.fetchall()
-    return [dict(f) for f in filas]
+@app.route('/api/agente/modelos-bj')
+def api_agente_modelos_bj():
+    """Devuelve las familias comerciales y series BJ agrupadas con un VIN representativo listo para elegir."""
+    if not _MAPA_VIN:
+        with get_db(readonly=True) as cur:
+            _cargar_vins_en_memoria(cur)
+    resumen = construir_catalogo_modelos_resumen(_MAPA_VIN)
+    # Agrupar por marca comercial con sus variantes principales (sub_marca + BJ + plataforma)
+    familias = {}
+    for g in resumen:
+        marca = g['marca']
+        lista_m = familias.setdefault(marca, [])
+        # Evitar repetir misma combinación sub_marca + modelo_bj si ya hay una representativa con más VINs
+        ya = any(x['sub_marca'] == g['sub_marca'] and x['modelo_bj'] == g['modelo_bj'] and x['codigo_vehiculo'] == g['codigo_vehiculo'] for x in lista_m)
+        if not ya and len(lista_m) < 8:
+            lista_m.append(g)
+    return jsonify({'familias': familias})
 
 
 @app.route('/api/agente/consultar', methods=['POST'])
 def api_agente_consultar():
     datos = request.get_json() or {}
-    pregunta = datos.get("consulta", "").strip()
-    vin_contexto = datos.get("vin_contexto", "").strip()
+    pregunta = (datos.get("consulta") or "").strip()
+    vin_contexto = (datos.get("vin_contexto") or "").strip()
+    parte_contexto = (datos.get("parte_contexto") or "").strip()
+    historial = datos.get("historial") or []
 
     if not pregunta:
         return jsonify({"error": "Consulta vacía"}), 400
 
-    info_vehiculo = ""
-    if vin_contexto:
-        with get_db() as cur:
-            cur.execute("""
-                SELECT v.codigo_vehiculo, v.modelo_comercial,
-                       COALESCE(m.modelo_bj, '') AS modelo_bj,
-                       COALESCE(m.division, '') AS division,
-                       COALESCE(m.linea_producto_es, '') AS linea,
-                       COALESCE(m.rango_gvw, '') AS gvw
-                FROM vehiculos_vin v
-                LEFT JOIN vehiculos_maestro m ON m.vin = v.vin
-                WHERE v.vin = %s LIMIT 1
-            """, (vin_contexto,))
-            r = cur.fetchone()
-            if r:
-                info_vehiculo = (
-                    f"\n\n[SISTEMA EPC: Vehículo activo: VIN={vin_contexto}, "
-                    f"Comercial={r['modelo_comercial']}, BJ={r['modelo_bj']}, "
-                    f"División={r['division']}, Línea={r['linea']}, GVW={r['gvw']}, Código={r['codigo_vehiculo']}]. "
-                    f"Prioriza compatibilidad estricta con este chasis."
-                )
-
-    prompt_final = f"{pregunta}{info_vehiculo}"
-
     try:
-        client = get_gemini_client()
-        respuesta = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=prompt_final,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION_FOTON,
-                tools=[tool_buscar_en_bd, tool_piezas_de_subgrupo],
-                temperature=0.0
-            )
+        resultado = ejecutar_consulta_agente(
+            pregunta=pregunta,
+            historial=historial,
+            vin_contexto=vin_contexto,
+            parte_contexto=parte_contexto,
+            get_db_fn=get_db,
+            mapa_vin=_MAPA_VIN,
+            urls_fotos_fn=urls_fotos,
+            diagramas_c3d_fn=diagramas_c3d,
+            obtener_bom_fn=obtener_bom_subgrupo,
         )
-        texto_respuesta = respuesta.text
-        codigos_detectados = re.findall(r"\b([SLQ0-9][A-Z0-9]{7,15})\b", texto_respuesta)
-
-        return jsonify({
-            "respuesta": texto_respuesta,
-            "codigos": list(set(codigos_detectados))
-        })
+        return jsonify(resultado)
     except Exception as e:
         import traceback
         traceback.print_exc()
-        return jsonify({"error": f"Error del agente: {str(e)}"}), 500
+        return jsonify({"error": f"Error del especialista IA: {str(e)}"}), 500
+
+
+@app.route('/healthz')
+def healthz():
+    return jsonify({"status": "ok", "vins_en_ram": len(_MAPA_VIN)})
+
+
+@app.before_request
+def _hook_precalentar():
+    if _precalentado_ok or request.path.startswith('/static/') or request.path == '/healthz':
+        return
+    with _precalentado_lock:
+        if not _precalentado_ok:
+            precalentar_servidor()
 
 
 # ============================================================================
 # INICIALIZACIÓN DEL SERVIDOR
 # ============================================================================
 if __name__ == '__main__':
+    precalentar_servidor()
     asegurar_buscador()
-    PORT = int(os.environ.get('EPC_PORT', 5000))
+    PORT = int(os.environ.get('PORT') or os.environ.get('EPC_PORT') or 5000)
 
     if '--dev' in sys.argv:
         app.run(debug=True, host='127.0.0.1', port=PORT)

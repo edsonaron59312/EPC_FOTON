@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: foton-epc-enterprise
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: FORZAR_CLOUD_MEDIA
+        value: "1"
+      - key: SUPABASE_STORAGE_BUCKET
+        value: foton-epc
+      - key: SUPABASE_DATABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

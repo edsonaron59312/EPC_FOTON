@@ -1,71 +1,71 @@
-# FOTON EPC — Catálogo local de repuestos con visor web
+# FOTON EPC Enterprise — Catálogo de repuestos con visor web e IA
 
-bajamos el catálogo electrónico de piezas (EPC) de Foton a nuestra computadora y lo
-> convertimos en una página web rápida donde se busca cualquier repuesto por código, nombre o modelo, y se ve
-> su foto, su dibujo de despiece y la tabla de piezas con sus números.
+> Descargamos el catálogo electrónico de piezas (EPC) de Foton y lo convertimos en una aplicación web rápida sobre **PostgreSQL + S3 Object Storage**, donde se busca cualquier repuesto por código OEM, nombre, VIN o modelo, con fotos, planos vectoriales de despiece interactivos, tabla BOM, lista de pedido y un asistente técnico con **Gemini**.
 
 ---
 
 ## 1. ¿Para qué sirve?
 
-El EPC oficial de Foton permite consultar piezas, pero **un VIN a la vez**, en chino/inglés, sin buscador
-cruzado y sin forma de exportar. Este proyecto resuelve eso:
+El EPC oficial de Foton permite consultar piezas **un VIN a la vez**, con nombres mezclados en chino/inglés, sin buscador cruzado y sin forma de exportar o cotizar. Este sistema resuelve eso:
 
-| Antes (EPC oficial) | Ahora (este sistema) |
+| Antes (EPC oficial) | Ahora (FOTON EPC Enterprise) |
 |---|---|
-| Un VIN por consulta, hay que navegar el árbol a mano | Búsqueda instantánea por **código, nombre o modelo** en todo el catálogo |
-| Nombres mezclados chino / inglés | Nombres limpios, en el mismo idioma del árbol |
-| Fotos y dibujos en ventanas separadas | **Ficha única**: fotos, diagrama, compatibilidad y hojas |
-| Sin filtros | Filtros por modelo comercial, código de modelo, rama, con foto, con diagrama |
-| Solo en el portal de Foton | Corre en tu red o se comparte con un enlace (ngrok) |
+| Un VIN por consulta, navegando el árbol a mano | Búsqueda instantánea (`pg_trgm`) por **código OEM, nombre, VIN o modelo** |
+| Nombres mezclados chino / inglés | Nombres limpios en español/inglés y traductor de jerga de taller con IA |
+| Fotos y dibujos en ventanas separadas | **Ficha única**: galería con zoom, plano SVG interactivo con globos y BOM |
+| Sin visión global de la flota | **Flota jerárquica de 5 niveles** + **Tabla Maestra (84k+ VINs)** |
+| Solo en el portal de Foton | Corre local o en la nube 24/7 (**PostgreSQL / Neon + S3 Object Storage**) |
 
-> Es un sistema de **catálogo técnico**: no contiene precios ni stock.
+> Es un sistema de **catálogo técnico y cotización interna**: no incluye precios ni stock en tiempo real.
 
 ---
 
-## 2. ¿Cómo funciona? (el mapa completo)
+## 2. Arquitectura y flujo de datos
 
 ```
   Foton DMS / EPC (web)
           │   1. iniciar sesión (manual, una vez)
           ▼
-  [01_capturar_token.py] ─────────► capturas/cookies.json   (tu "llave" temporal)
+  [01_capturar_token.py] ─────────► capturas/cookies.json   (sesión temporal)
           │
           │   2. recorrer el árbol de un VIN por cada modelo
           ▼
   [06_epc_scraper.py] ────────────► checkpoint_filas.jsonl  +  epc_maestro_FECHA.xlsx
           │
-          │   3. convertir el Excel en base de datos
+          │   3. construir / migrar base de datos
           ▼
-  [08_construir_data_maestra.py] ─► resultados_epc/foton_epc_maestro.db   (SQLite)
-          │
-          ├── 4. [24_bajar_hojas_bom.py] ──► hojas (dibujos SVG) + tabla de piezas por hoja
-          └── 5. [19_bajar_fotos_modelo.py] ► fotos de piezas, ensambles y subgrupos
+  [PostgreSQL en Supabase]  ◄──────► [Supabase Storage CDN ('foton-epc')] (o disco local)
+   • vehiculos_vin / vehiculos_maestro (84k+ VINs)   • fotos_unicas/*.webp (30,485 fotos optimizadas)
+   • catalogo_partes (205k+ filas)                   • c3d/*.svg.gz (3,404 planos vectoriales)
+   • c3d_paquetes / c3d_hojas / c3d_bom              • Solo ~503 MB totales (cabe en plan Free 1 GB)
+   • buscador_* (índices pg_trgm automáticos)
           │
           ▼
-  [app.py + templates/index.html + static/*.js]  ──►  http://localhost:5000   (el visor)
+  [app.py (Flask + Waitress + Gemini API) + templates/index.html]
+          │
+          ▼
+  http://localhost:5000  (o despliegue web 24/7)
 ```
 
-Tres capas de datos, para entender qué se puede borrar y qué **no**:
+Tres capas de datos, para saber qué **no** borrar:
 
 | Capa | Qué es | ¿Se puede rehacer? |
 |---|---|---|
-| **Materia prima** | `fotos_partes/`, `c3d/` (XML y SVG), `checkpoint_filas.jsonl`, `cookies.json`, tus Excel de apoyo | Cuesta sesión y horas. **No borrar.** |
-| **Base de datos** | `foton_epc_maestro.db` (tablas de catálogo, fotos, hojas) | Se regenera desde lo anterior |
-| **Consulta** | tablas `buscador_*` (índice de búsqueda) | Se reconstruye sola al iniciar la app |
+| **Materia prima** | `fotos_partes/`, `c3d/` (XML y SVG), `checkpoint_filas.jsonl`, `cookies.json`, Excel de apoyo | Cuesta sesión y horas. **No borrar.** |
+| **Base de datos** | PostgreSQL (local o Neon) con catálogo, fotos, hojas y tabla maestra | Se regenera / migra desde la materia prima |
+| **Índice de búsqueda** | Tablas `buscador_modelos`, `buscador_partes`, `buscador_pm` (`pg_trgm`) | Se reconstruyen automáticamente al iniciar `app.py` |
 
 ---
 
-## 3. Los conceptos en 1 minuto
+## 3. Conceptos clave
 
 - **VIN**: número de serie de 17 caracteres de un vehículo.
-- **Código de vehículo** (ej. `2037Y3MDV-00ZA44PL`): el "modelo técnico". Todos los VIN con el mismo código
-  comparten catálogo, por eso **basta un VIN por código** para bajar su catálogo.
-- **Modelo comercial**: TRUCK MATE, AUMARK, AUMAN, TUNLAND, GRATOUR, LOXA.
-- **Árbol**: Rama → Subgrupo → Contenedor (sub-subgrupo) → Pieza.
-- **Hoja**: un dibujo de despiece. Cada subgrupo tiene varias (el desplegable «Sheet» del EPC).
-- **Globo**: el número del dibujo que se une con la fila de la tabla («Serial number»).
-- **Paquete C3D**: lo que el EPC carga al abrir un subgrupo: un XML con todas las hojas y la tabla de piezas.
+- **Código de vehículo** (ej. `2037Y3MDV-00ZA44PL`): el "modelo técnico". Todos los VIN con el mismo código comparten catálogo, por eso **basta un VIN por código** para bajar su catálogo.
+- **Jerarquía de flota (5 niveles)**: División → Marca → Sub-marca → ID Producto / Modelo BJ → VIN.
+- **Árbol EPC**: Rama → Subgrupo → Contenedor (sub-subgrupo) → Pieza.
+- **Hoja (Sheet)**: un plano vectorial SVG de despiece. Cada subgrupo puede tener varias hojas.
+- **Globo (Callout)**: el número en el plano SVG que enlaza directamente con su fila en la tabla de piezas (BOM).
+- **Paquete C3D**: paquete XML + SVGs que carga el EPC al abrir un subgrupo.
 
 ---
 
@@ -73,144 +73,113 @@ Tres capas de datos, para entender qué se puede borrar y qué **no**:
 
 | Archivo | Para qué sirve |
 |---|---|
-| `01_capturar_token.py` | Abre el navegador para que inicies sesión y guarda las cookies |
-| `05_capturar_epc.py`, `23_capturar_hojas_epc.py` | Capturadores **exploratorios**: graban el tráfico del EPC para descubrir cómo funciona (solo desarrollo) |
+| `app.py` | Servidor web Flask/Waitress, API REST, motor de búsqueda PostgreSQL (`pg_trgm`), cliente S3 y Agente IA Gemini |
+| `templates/index.html` | Interfaz web principal (flota 5 niveles, árbol EPC, búsqueda, tabla maestra 84k, visor C3D SVG, lista de pedido y chat IA) |
+| `static/buscador.js`, `static/hojas.js` | Módulos heredados de la versión anterior del visor (referencia / legado) |
+| `01_capturar_token.py` | Abre el navegador para iniciar sesión en Foton DMS y guardar las cookies |
+| `05_capturar_epc.py`, `23_capturar_hojas_epc.py` | Capturadores exploratorios de tráfico del EPC (solo desarrollo) |
 | `06_epc_scraper.py` | Recorre el árbol del EPC por VIN y genera el Excel maestro |
-| `parchar_06.py` | Parche para el `06`: exige VIN de 17 caracteres y no da por «completado» un VIN sin piezas |
-| `08_construir_data_maestra.py` | Convierte el Excel en la base de datos SQLite |
-| `24_bajar_hojas_bom.py` | Baja las **hojas** (dibujos) y la **tabla de piezas** de cada subgrupo |
-| `19_bajar_fotos_modelo.py` | Baja las **fotos** de piezas, ensambles y subgrupos |
-| `22_auditar_arbol.py` | Compara el árbol completo de un VIN contra la base (diagnóstico) |
-| `25_auditar_consistencia.py` | **Auditoría general** (solo lectura): qué cuadra y qué no |
-| `26_reconciliar_fotos.py` | Ordena las fotos huérfanas comparándolas por contenido |
-| `ejecutar_plan.py` | Ejecuta el mantenimiento completo en orden, con copia de seguridad |
-| `app.py` | Servidor web + API + índice de búsqueda |
-| `templates/index.html` | Pantalla principal del visor |
-| `static/buscador.js` | Buscador avanzado (filtros, resultados, «Ver en árbol») |
-| `static/hojas.js` | Visor de hojas: selector, dibujo y tabla de piezas |
-| `DATA_MAESTRA.xlsx`, `modelo_Foton.xlsx` | Tus Excel de apoyo (VIN ↔ código de modelo ↔ modelo comercial ↔ placa) |
-
-Carpetas: `capturas/` (cookies), `resultados_epc/` (todo lo descargado y la base), `backups/` (copias del plan).
+| `parchar_06.py` | Parche para el `06`: exige VIN de 17 caracteres y evita marcar como completado un VIN vacío |
+| `08_construir_data_maestra.py` | Procesa el Excel maestro hacia la base de datos |
+| `24_bajar_hojas_bom.py` | Descarga las **hojas** (SVG) y la **tabla BOM** de cada subgrupo |
+| `19_bajar_fotos_modelo.py` | Descarga las **fotos** de piezas, ensambles y subgrupos |
+| `22_auditar_arbol.py`, `25_auditar_consistencia.py` | Herramientas de diagnóstico y auditoría de consistencia |
+| `26_reconciliar_fotos.py` | Ordena fotos huérfanas comparándolas por contenido |
+| `ejecutar_plan.py` | Ejecuta el mantenimiento completo en orden con copia de seguridad |
+| `DATA_MAESTRA.xlsx`, `modelo_Foton.xlsx` | Archivos Excel de apoyo (VIN ↔ código de modelo ↔ modelo comercial ↔ placa) |
 
 ---
 
-## 5. Instalación (una sola vez)
+## 5. Instalación y configuración
 
-Requisitos: **Windows**, **Python 3.9+** y una cuenta con acceso al Foton DMS.
+Requisitos: **Python 3.10+**, **PostgreSQL** (local o Neon) y, para actualización de datos, cuenta con acceso al Foton DMS.
 
 ```powershell
-pip install httpx playwright pandas openpyxl flask waitress
+pip install flask waitress psycopg2-binary python-dotenv boto3 google-genai
+# Para los scripts de descarga / mantenimiento:
+pip install httpx playwright pandas openpyxl
 playwright install chromium
-# opcional (traducir nombres al español en el 06):  pip install deep-translator
 ```
+
+### Variables de entorno (`.env`)
+Crea un archivo `.env` en la raíz del proyecto (no lo subas a Git):
+
+```env
+# Base de datos principal (Supabase Session Pooler)
+SUPABASE_DATABASE_URL=postgresql://postgres.<project_ref>:TU_CLAVE@aws-1-us-west-2.pooler.supabase.com:5432/postgres?sslmode=require
+
+# Almacenamiento multimedia 24/7 en Cloudflare R2 (10 GB gratis, S3 compatible)
+R2_ENDPOINT_URL=https://<TU_ACCOUNT_ID>.r2.cloudflarestorage.com
+R2_ACCESS_KEY_ID=<TU_R2_ACCESS_KEY_ID>
+R2_SECRET_ACCESS_KEY=<TU_R2_SECRET_ACCESS_KEY>
+R2_BUCKET_NAME=foton-epc
+# Opcional (activar Public Development URL r2.dev en el bucket para velocidad CDN directa):
+R2_PUBLIC_URL=https://pub-xxxxxxxxxxxxxxxx.r2.dev
+
+# Asistente IA (Especialista FOTON)
+GEMINI_API_KEY=tu_api_key_de_gemini
+GEMINI_MODEL=gemini-3.8-flash
+
+# Puerto del servidor web (opcional, por defecto 5000)
+EPC_PORT=5000
+```
+
+### Subir fotos y planos SVG a Supabase Storage
+```powershell
+python subir_media_a_supabase.py
+```
+Deduplica y convierte las fotos únicas a WebP y optimiza los planos SVG (`.svg.gz`), reduciendo ~9.9 GB locales a **~503 MB** en el bucket público `foton-epc` de Supabase Storage (con reanudación en `supabase_storage_checkpoint.txt`).
 
 ---
 
 ## 6. Uso rápido
 
-### A. Ver el visor (lo más común)
+### A. Iniciar el visor web
 ```powershell
 python app.py
 ```
-Abre `http://localhost:5000`. Para modo programador (recarga automática, solo local): `python app.py --dev`.
+Abre `http://localhost:5000`. Para modo desarrollo con recarga automática: `python app.py --dev`.
 
-### B. Poner todo al día (mantenimiento)
+### B. Funciones principales del visor
+1. **Flota FOTON (panel izquierdo)**: navega por División → Marca → Sub-marca → Producto/BJ → VIN, o filtra al instante.
+2. **Árbol EPC / Lista por VIN**: explora ramas, subgrupos y piezas con indicadores de foto y diagrama.
+3. **Búsqueda avanzada**: filtra por marca/comercial, rama, «Con Diagrama» y «Con Foto».
+4. **Tabla Maestra (84k)**: consulta y filtra el padrón completo de VINs por división o serie BJ.
+5. **Visor C3D de despiece**: planos SVG con zoom/pan, selector de hojas (`Sheet`) y tabla BOM sincronizada con los globos.
+6. **Lista de Pedido**: agrega códigos OEM durante la consulta para armar cotizaciones.
+7. **🤖 Especialista FOTON (Gemini)**: traduce jerga de taller, consulta PostgreSQL en vivo y sugiere códigos OEM y ferretería asociada.
+
+### C. Mantenimiento y alta de modelos nuevos
 ```powershell
-python 01_capturar_token.py     # 1) renueva la sesión (inicia sesión y cierra el navegador)
-python ejecutar_plan.py         # 2) hace copia de seguridad + auditoría + hojas + fotos + limpieza + auditoría final
+python 01_capturar_token.py                    # 1) renovar cookies de sesión
+python 06_epc_scraper.py <VIN_17_CARACTERES>   # 2) descargar árbol del modelo
+python 08_construir_data_maestra.py            # 3) consolidar datos
+python 24_bajar_hojas_bom.py <VIN>             # 4) descargar hojas SVG y BOM
+python 19_bajar_fotos_modelo.py <VIN>          # 5) descargar fotos
 ```
-Si la sesión vence a mitad de camino, el plan se detiene y te dice cómo reanudar: `python ejecutar_plan.py --desde 3`.
-
-### C. Agregar un modelo nuevo desde cero
-```powershell
-python 01_capturar_token.py
-python 06_epc_scraper.py LVAV2MBB2PC003021        # un VIN completo (17 caracteres) del modelo
-python 08_construir_data_maestra.py
-python 24_bajar_hojas_bom.py LVAV2MBB2PC003021
-python 19_bajar_fotos_modelo.py LVAV2MBB2PC003021
-python app.py
-```
-
-### D. Compartirlo con un enlace
-```powershell
-python app.py              # terminal 1
-ngrok http 5000            # terminal 2 → copia la URL https://….ngrok-free.app
-```
-> El visor **no pide usuario ni contraseña**: quien tenga el enlace ve el catálogo. Cierra ngrok al terminar.
-
-### E. Cómo se usa el visor
-1. **Buscar**: escribe un código o parte del nombre. Filtra por modelo comercial, código de modelo, rama,
-   «solo con foto», «solo con diagrama».
-2. **Ver en el árbol**: abre el VIN y te lleva a la fila exacta.
-3. **Ficha de pieza** (panel derecho): fotos, diagrama de despiece, compatibilidad y dónde aparece.
-4. **📐 Ver hojas y tabla de piezas**: pantalla completa con el dibujo y la tabla (N.º, código, nombre,
-   nivel, cantidad, edición). Cambia de hoja con el desplegable o con ← →; «Tabla completa» muestra todo el paquete;
-   al elegir una fila se resalta su globo en el dibujo.
+Para mantenimiento general programado: `python ejecutar_plan.py` (si vence la sesión, reanudar con `python ejecutar_plan.py --desde 3`).
 
 ---
 
-## 7. Lo que hemos construido y aprendido
-
-Esto es lo que se descubrió trabajando con el EPC (importante si alguien retoma el proyecto):
-
-1. **El árbol del EPC no lo muestra todo.** Al abrir un subgrupo, el EPC carga un *paquete* con todas sus hojas y
-   la tabla completa de piezas. En el modelo Tunland: **2 526 códigos en las hojas** contra 2 299 en el árbol;
-   **970 solo existían en las hojas**. Por eso se creó `24_bajar_hojas_bom.py`.
-2. **Las fotos no están en una ruta fija.** Se piden a `ImageViewerServlet.do?item_id=…`, que devuelve nombres como
-   `P153100000037$FP153100000037A1886_1.jpg`. Al usar ese visor la descarga pasó de 10 a **1 478 fotos** en la
-   misma prueba.
-3. **Los ensambles tienen su código dentro del nombre** (`Front Bumper Assembly(P153100000037)`), no en una
-   columna. El sistema lo extrae para poder buscarlos y mostrar sus fotos.
-4. **Los nombres vienen mezclados** (`转向器…/Steering gear…`). El visor muestra el nombre del catálogo y,
-   si no existe, solo la parte en inglés.
-5. **Un VIN incompleto** (16 caracteres) devolvía «VIN does not exist» y el scraper lo daba por completado con
-   0 piezas. Se corrigió con `parchar_06.py`.
-6. **Un buscador propio** (SQLite FTS5) con ranking (código exacto primero), códigos normalizados, paginación y filtros.
-7. **Auditoría y mantenimiento automáticos**: `25_`, `26_` y `ejecutar_plan.py` miden qué cuadra y lo corrigen sin borrar datos.
-
----
-
-## 8. Problemas comunes
+## 7. Problemas comunes
 
 | Síntoma | Causa | Solución |
 |---|---|---|
 | `VIN does not exist` / árbol vacío | VIN incompleto o mal escrito | Usa el VIN completo de **17 caracteres** |
-| «Sesión vencida» | Las cookies caducaron | `python 01_capturar_token.py` y repite (lo ya bajado se salta) |
-| `database is locked` | La app u otro script tiene la base abierta | Ciérralos; no guardes la base dentro de OneDrive |
-| El visor no muestra lo nuevo | Índice de búsqueda anterior | Reinicia la app o `python app.py --reindexar` |
-| Error en la búsqueda del visor | `index.html` no carga `buscador.js` | Verifica `<script src="/static/buscador.js">` al final del HTML |
-| Hoja sin dibujo | Descarga fallida o versión antigua | `python 24_bajar_hojas_bom.py <VIN> --reparar` |
-| `xml_404` en el `24` | Paquete en formato antiguo | Capturar con `23_capturar_hojas_epc.py` (pendiente, ver §9) |
+| «Sesión vencida» | Las cookies caducaron | Ejecuta `python 01_capturar_token.py` y repite |
+| Error de conexión a PostgreSQL | Credenciales o `.env` faltante | Verifica `NEON_DATABASE_URL` o `PG_*` en `.env` |
+| No cargan fotos o planos SVG | Falta carpeta `resultados_epc/` o S3 | Verifica `resultados_epc/` local o credenciales `AWS_*` en `.env` |
+| Error en el Asistente IA | Falta `GEMINI_API_KEY` o modelo inválido | Revisa `GEMINI_API_KEY` y `GEMINI_MODEL` en `.env` |
 | `ModuleNotFoundError` | Falta una librería | Repite el `pip install` de la sección 5 |
-| `script.py no se reconoce` (PowerShell) | Falta `python` delante | `python script.py` |
-| `ngrok` no se reconoce / sesión | No instalado o sin token | `winget install ngrok.ngrok` y `ngrok config add-authtoken TU_TOKEN` |
 
 ---
 
-## 9. Estado actual y pendientes
+## 8. Seguridad y buenas prácticas
 
-Foto del sistema (octubre 2026): **7 714 VIN reales · 6 modelos comerciales · 11 códigos de modelo** con catálogo ·
-21 638 filas de catálogo · 490 paquetes de hojas · 1 059 hojas · 20 681 filas de tabla de piezas · 17 447 fotos registradas.
-
-Pendiente (la auditoría `25_` lo mide):
-- **5 códigos de modelo sin hojas** (≈ 494 subgrupos): correr `ejecutar_plan.py`.
-- **135 hojas sin dibujo**: se reparan con `--reparar`.
-- **4 094 fotos huérfanas** en disco: `26_reconciliar_fotos.py` las compara por contenido.
-- **38 paquetes en formato antiguo** (solo dibujo, sin tabla): hay que capturar su endpoint.
-- **Modelo 3D (`.wrl`)**: el sistema intenta bajarlo; falta confirmar en qué paquetes existe.
-- **Ideas**: exportar la tabla de una hoja a Excel · cruzar con ventas/rotación · traducir al español los nombres que solo existen en las hojas.
+- **Nunca subas a Git** el archivo `.env` ni `capturas/cookies.json`.
+- El visor **no tiene autenticación integrada**: si lo publicas en internet, protégelo detrás de un proxy con login o restringe el acceso a `/api/agente/consultar` para evitar consumo no autorizado de tu `GEMINI_API_KEY`.
+- Haz copia de seguridad antes de procesos masivos y **no borres** `fotos_partes/`, `c3d/` ni `checkpoint_filas.jsonl`.
 
 ---
 
-## 10. Seguridad y buenas prácticas
-
-- `capturas/cookies.json` **es tu sesión**: no la compartas ni la subas a ningún repositorio.
-- El código contiene parámetros copiados del tráfico del portal (incluido un identificador de usuario fijo):
-  trata el proyecto como **privado**.
-- Úsalo con **tus propias credenciales**, solo para uso interno, y sin saturar el portal (los scripts ya hacen pausas).
-- Haz copia de seguridad antes de procesos largos (`ejecutar_plan.py` la hace sola) y **no borres** las fotos,
-  `c3d/` ni `checkpoint_filas.jsonl`.
-
----
-
-*Manual completo, con la referencia de cada script, la base de datos y la API: ver `Manual_FOTON_EPC.docx`.*
+*Manual detallado con la referencia de scripts históricos y estructura de tablas: ver `Manual_FOTON_EPC.docx`.*

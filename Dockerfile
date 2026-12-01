@@ -8,10 +8,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py .
+COPY app.py epc_catalogo_utils.py epc_agente_ia.py ./
 COPY templates/ ./templates/
 COPY static/ ./static/
 
-EXPOSE 5000
+ENV PORT=7860
+EXPOSE 7860
 
 CMD ["python", "app.py"]

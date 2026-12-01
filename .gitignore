@@ -1,13 +1,17 @@
-# Entorno y secretos
+# Entorno y secretos (NUNCA subir a Git)
 .env
+.env.*
+!.env.example
 venv/
 .venv/
 __pycache__/
+*.pyc
 node_modules/
 
-# Datos pesados del EPC (NO escanear en Git ni en Gemini CLI)
+# Datos pesados locales y sesiones del EPC
 capturas/
 capturas_epc/
+capturas_hojas/
 resultados_epc/
 backups/
 *.zip
@@ -15,6 +19,6 @@ backups/
 *.sqlite3
 *.jsonl
 *.xlsx
+*.docx
 *.bak
-
-capturas_hojas/
+*_checkpoint.txt
