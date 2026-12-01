@@ -758,10 +758,12 @@ def construir_buscador(cur):
             codigo VARCHAR(100) PRIMARY KEY,
             norm VARCHAR(100),
             nombre TEXT,
+            nombre_orig TEXT,
             tipo VARCHAR(30),
             rama TEXT,
             tiene_foto INTEGER DEFAULT 0
         );
+        ALTER TABLE buscador_partes ADD COLUMN IF NOT EXISTS nombre_orig TEXT;
         CREATE TABLE IF NOT EXISTS buscador_pm (
             codigo VARCHAR(100),
             codigo_vehiculo VARCHAR(100),
@@ -810,14 +812,19 @@ def construir_buscador(cur):
         GROUP BY v.codigo_vehiculo;
     """)
 
-    cur.execute("""
+    col_np_orig = "cp.nombre_parte_orig" if tiene_columna(cur, "catalogo_partes", "nombre_parte_orig") else "cp.nombre_parte"
+    col_sub_orig = "cp.subgrupo_orig" if tiene_columna(cur, "catalogo_partes", "subgrupo_orig") else "cp.subgrupo"
+    col_ssub_orig = "sub_subgrupo_orig" if tiene_columna(cur, "catalogo_partes", "sub_subgrupo_orig") else "sub_subgrupo"
+
+    cur.execute(f"""
         TRUNCATE buscador_partes;
 
         -- 1) Piezas directas de catalogo_partes
-        INSERT INTO buscador_partes (codigo, norm, nombre, tipo, rama)
+        INSERT INTO buscador_partes (codigo, norm, nombre, nombre_orig, tipo, rama)
         SELECT cp.codigo_parte,
                UPPER(REGEXP_REPLACE(cp.codigo_parte, '[^A-Za-z0-9]', '', 'g')),
                COALESCE(MIN(NULLIF(TRIM(cp.nombre_parte), '')), cp.codigo_parte),
+               MIN(NULLIF(TRIM({col_np_orig}), '')),
                'pieza',
                COALESCE(MIN(NULLIF(rc.canon_rama, '')), '')
         FROM catalogo_partes cp
@@ -832,14 +839,16 @@ def construir_buscador(cur):
                        (REGEXP_MATCH(SPLIT_PART(COALESCE(cp.subgrupo, ''), '<', 1), '\\(([A-Za-z0-9][A-Za-z0-9._\\-]{4,})\\)\\s*$'))[1]
                    ) AS cod_sub,
                    TRIM(REGEXP_REPLACE(SPLIT_PART(COALESCE(cp.subgrupo, ''), '<', 1), '\\s*\\([A-Za-z0-9._\\-]{4,}\\)\\s*$', '')) AS nom_sub,
+                   TRIM(REGEXP_REPLACE(SPLIT_PART(COALESCE({col_sub_orig}, ''), '<', 1), '\\s*\\([A-Za-z0-9._\\-]{4,}\\)\\s*$', '')) AS nom_sub_orig,
                    COALESCE(rc.canon_rama, '') AS canon_rama
             FROM catalogo_partes cp
             LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = COALESCE(cp.rama, '')
         )
-        INSERT INTO buscador_partes (codigo, norm, nombre, tipo, rama)
+        INSERT INTO buscador_partes (codigo, norm, nombre, nombre_orig, tipo, rama)
         SELECT cod_sub,
                UPPER(REGEXP_REPLACE(cod_sub, '[^A-Za-z0-9]', '', 'g')),
                COALESCE(MIN(NULLIF(nom_sub, '')), cod_sub),
+               MIN(NULLIF(nom_sub_orig, '')),
                'subgrupo',
                COALESCE(MIN(NULLIF(canon_rama, '')), '')
         FROM sub_extra
@@ -847,7 +856,7 @@ def construir_buscador(cur):
         GROUP BY cod_sub
         ON CONFLICT (codigo) DO NOTHING;
 
-        -- 3) Contenedores / ensambles intermedios en sub_subgrupo (ej. Auxiliary water tank assembly(C5130410101A0))
+        -- 3) Contenedores / ensambles intermedios en sub_subgrupo (ej. Tanque auxiliar de agua(C5130410101A0))
         WITH niveles AS (
             SELECT SPLIT_PART(TRIM(niv), '<', 1) AS base_niv,
                    COALESCE(rc.canon_rama, '') AS canon_rama
@@ -859,6 +868,18 @@ def construir_buscador(cur):
             LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = s.rama,
             LATERAL regexp_split_to_table(s.sub_subgrupo, '\\s*>\\s*') AS niv
         ),
+        niveles_orig AS (
+            SELECT (REGEXP_MATCH(SPLIT_PART(TRIM(niv_o), '<', 1), '\\(([A-Za-z0-9][A-Za-z0-9._\\-]{4,})\\)\\s*$'))[1] AS cod_o,
+                   MIN(NULLIF(TRIM(REGEXP_REPLACE(SPLIT_PART(TRIM(niv_o), '<', 1), '\\s*\\([A-Za-z0-9._\\-]{4,}\\)\\s*$', '')), '')) AS nom_o
+            FROM (
+                SELECT DISTINCT {col_ssub_orig} AS ssub_o
+                FROM catalogo_partes
+                WHERE {col_ssub_orig} IS NOT NULL AND {col_ssub_orig} <> '' AND POSITION('(' IN {col_ssub_orig}) > 0
+            ) so,
+            LATERAL regexp_split_to_table(so.ssub_o, '\\s*>\\s*') AS niv_o
+            WHERE SPLIT_PART(TRIM(niv_o), '<', 1) ~ '\\([A-Za-z0-9][A-Za-z0-9._\\-]{4,}\\)\\s*$'
+            GROUP BY 1
+        ),
         contenedores AS (
             SELECT (REGEXP_MATCH(base_niv, '\\(([A-Za-z0-9][A-Za-z0-9._\\-]{4,})\\)\\s*$'))[1] AS cod_cont,
                    TRIM(REGEXP_REPLACE(base_niv, '\\s*\\([A-Za-z0-9._\\-]{4,}\\)\\s*$', '')) AS nom_cont,
@@ -866,28 +887,35 @@ def construir_buscador(cur):
             FROM niveles
             WHERE base_niv ~ '\\([A-Za-z0-9][A-Za-z0-9._\\-]{4,}\\)\\s*$'
         )
-        INSERT INTO buscador_partes (codigo, norm, nombre, tipo, rama)
-        SELECT cod_cont,
-               UPPER(REGEXP_REPLACE(cod_cont, '[^A-Za-z0-9]', '', 'g')),
-               COALESCE(MIN(NULLIF(nom_cont, '')), cod_cont),
+        INSERT INTO buscador_partes (codigo, norm, nombre, nombre_orig, tipo, rama)
+        SELECT c.cod_cont,
+               UPPER(REGEXP_REPLACE(c.cod_cont, '[^A-Za-z0-9]', '', 'g')),
+               COALESCE(MIN(NULLIF(c.nom_cont, '')), c.cod_cont),
+               MIN(no.nom_o),
                'contenedor',
-               COALESCE(MIN(NULLIF(canon_rama, '')), '')
-        FROM contenedores
-        WHERE cod_cont IS NOT NULL AND cod_cont <> '' AND cod_cont ~ '[0-9]'
-        GROUP BY cod_cont
+               COALESCE(MIN(NULLIF(c.canon_rama, '')), '')
+        FROM contenedores c
+        LEFT JOIN niveles_orig no ON no.cod_o = c.cod_cont
+        WHERE c.cod_cont IS NOT NULL AND c.cod_cont <> '' AND c.cod_cont ~ '[0-9]'
+        GROUP BY c.cod_cont
         ON CONFLICT (codigo) DO NOTHING;
     """)
 
     # 4) Piezas de despiece vectorial c3d_bom (47k+ ítems, incluyendo los que solo viven en planos C3D)
     if tabla_existe(cur, "c3d_bom") and tabla_existe(cur, "c3d_paquetes"):
-        cur.execute("""
-            INSERT INTO buscador_partes (codigo, norm, nombre, tipo, rama)
+        col_bom_orig = "b.nombre_en_orig" if tiene_columna(cur, "c3d_bom", "nombre_en_orig") else "b.nombre_en"
+        cur.execute(f"""
+            INSERT INTO buscador_partes (codigo, norm, nombre, nombre_orig, tipo, rama)
             SELECT b.codigo_parte,
                    UPPER(REGEXP_REPLACE(b.codigo_parte, '[^A-Za-z0-9]', '', 'g')),
                    COALESCE(
                        MIN(NULLIF(TRIM(b.nombre_en), '')),
                        MIN(NULLIF(TRIM(REGEXP_REPLACE(COALESCE(b.nombre_zh, ''), '^.*/', '')), '')),
                        b.codigo_parte
+                   ),
+                   COALESCE(
+                       MIN(NULLIF(TRIM({col_bom_orig}), '')),
+                       MIN(NULLIF(TRIM(b.nombre_zh), ''))
                    ),
                    'pieza',
                    COALESCE(MIN(NULLIF(rc.canon_rama, '')), '')
@@ -897,9 +925,13 @@ def construir_buscador(cur):
             WHERE b.codigo_parte IS NOT NULL AND b.codigo_parte <> ''
             GROUP BY b.codigo_parte
             ON CONFLICT (codigo) DO UPDATE
-            SET nombre = EXCLUDED.nombre
-            WHERE (buscador_partes.nombre IS NULL OR buscador_partes.nombre = buscador_partes.codigo)
-              AND EXCLUDED.nombre <> EXCLUDED.codigo;
+            SET nombre = CASE
+                    WHEN (buscador_partes.nombre IS NULL OR buscador_partes.nombre = buscador_partes.codigo)
+                         AND EXCLUDED.nombre <> EXCLUDED.codigo
+                    THEN EXCLUDED.nombre
+                    ELSE buscador_partes.nombre
+                END,
+                nombre_orig = COALESCE(buscador_partes.nombre_orig, EXCLUDED.nombre_orig);
         """)
 
     if tabla_existe(cur, "fotos_partes_galeria"):
@@ -1017,6 +1049,7 @@ def construir_buscador(cur):
         CREATE INDEX IF NOT EXISTS idx_bp_norm_prefix ON buscador_partes(norm text_pattern_ops);
         CREATE INDEX IF NOT EXISTS idx_bp_norm_trgm ON buscador_partes USING gin (norm gin_trgm_ops);
         CREATE INDEX IF NOT EXISTS idx_bp_nombre_trgm ON buscador_partes USING gin (nombre gin_trgm_ops);
+        CREATE INDEX IF NOT EXISTS idx_bp_nombre_orig_trgm ON buscador_partes USING gin (nombre_orig gin_trgm_ops);
         CREATE INDEX IF NOT EXISTS idx_pm_modelo ON buscador_pm(codigo_vehiculo, codigo);
         CREATE INDEX IF NOT EXISTS idx_pm_rama ON buscador_pm(rama, codigo);
         CREATE INDEX IF NOT EXISTS idx_bm_comercial ON buscador_modelos(comercial);
@@ -1558,8 +1591,12 @@ def api_buscar():
         condiciones = ["1=1"]
         params = []
         if qn:
-            condiciones.append("(p.norm ILIKE '%%' || %s || '%%' OR p.nombre ILIKE '%%' || %s || '%%')")
-            params.extend([qn, q])
+            if tiene_columna(cur, "buscador_partes", "nombre_orig"):
+                condiciones.append("(p.norm ILIKE '%%' || %s || '%%' OR p.nombre ILIKE '%%' || %s || '%%' OR COALESCE(p.nombre_orig, '') ILIKE '%%' || %s || '%%')")
+                params.extend([qn, q, q])
+            else:
+                condiciones.append("(p.norm ILIKE '%%' || %s || '%%' OR p.nombre ILIKE '%%' || %s || '%%')")
+                params.extend([qn, q])
         if solo_foto:
             condiciones.append("p.tiene_foto = 1")
         if cvs is not None or rama or solo_diag:

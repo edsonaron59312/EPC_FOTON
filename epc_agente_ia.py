@@ -195,8 +195,8 @@ def ejecutar_consulta_agente(
                     params = [cv_activo]
                     for t in terminos:
                         tn = _norm_cod(t)
-                        clauses.append("(cp.nombre_parte ILIKE %s OR cp.subgrupo ILIKE %s OR UPPER(cp.codigo_parte) LIKE %s)")
-                        params.extend([f"%{t}%", f"%{t}%", f"%{tn}%"])
+                        clauses.append("(cp.nombre_parte ILIKE %s OR COALESCE(cp.nombre_parte_orig, '') ILIKE %s OR cp.subgrupo ILIKE %s OR UPPER(cp.codigo_parte) LIKE %s)")
+                        params.extend([f"%{t}%", f"%{t}%", f"%{t}%", f"%{tn}%"])
                     cur.execute(f"""
                         SELECT DISTINCT cp.codigo_parte, cp.nombre_parte, cp.rama, cp.codigo_subgrupo, cp.subgrupo
                         FROM catalogo_partes cp
@@ -211,8 +211,8 @@ def ejecutar_consulta_agente(
                     params_bom = [cv_activo]
                     for t in terminos:
                         tn = _norm_cod(t)
-                        clauses_bom.append("(COALESCE(b.nombre_en, '') ILIKE %s OR UPPER(b.codigo_parte) LIKE %s)")
-                        params_bom.extend([f"%{t}%", f"%{tn}%"])
+                        clauses_bom.append("(COALESCE(b.nombre_en, '') ILIKE %s OR COALESCE(b.nombre_en_orig, '') ILIKE %s OR UPPER(b.codigo_parte) LIKE %s)")
+                        params_bom.extend([f"%{t}%", f"%{t}%", f"%{tn}%"])
                     cur.execute(f"""
                         SELECT DISTINCT b.codigo_parte,
                                COALESCE(NULLIF(b.nombre_en, ''), b.nombre_zh, b.codigo_parte) AS nombre_parte,
@@ -270,8 +270,8 @@ def ejecutar_consulta_agente(
                 params_g = []
                 for t in terminos:
                     tn = _norm_cod(t)
-                    clauses_g.append("(p.nombre ILIKE %s OR p.norm ILIKE %s)")
-                    params_g.extend([f"%{t}%", f"%{tn}%"])
+                    clauses_g.append("(p.nombre ILIKE %s OR COALESCE(p.nombre_orig, '') ILIKE %s OR p.norm ILIKE %s)")
+                    params_g.extend([f"%{t}%", f"%{t}%", f"%{tn}%"])
                 cur.execute(f"""
                     SELECT p.codigo, p.nombre, p.tipo, p.rama, p.tiene_foto,
                            ARRAY_AGG(DISTINCT bm.comercial) FILTER (WHERE bm.comercial IS NOT NULL) AS modelos_comerciales
