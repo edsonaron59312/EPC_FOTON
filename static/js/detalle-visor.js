@@ -5,9 +5,16 @@ let totalPaginasBusqueda = 1;
 let maestroPag = 1, maestroTotal = 1;
 
 let svgScale = 1, svgPanX = 0, svgPanY = 0, isPanning = false, startPanX = 0, startPanY = 0;
+let _panMoved = false, _downClientX = 0, _downClientY = 0;
 let subgrupoActivoModal = null;
 let hojasDisponibles = [];
 let hojaIndiceActual = 0;
+let bomLaminaActual = [];
+let mapaHotspotsActual = new Map();
+let calloutSeleccionadoActual = '';
+let filaBomSeleccionadaIdx = -1;
+let instanciaCalloutIdx = 0;
+let _buscandoHojaAlterna = false;
 
 // ---------- BÚSQUEDA GENERAL ----------
 async function inicializarFiltrosBusqueda() {
@@ -268,11 +275,11 @@ async function mostrarDetalle(codigo) {
                         <span style="font-size:11px; text-transform:uppercase; color:var(--text-muted);">
                             Plano Vectorial (${p.diagramas.length} hoja${p.diagramas.length === 1 ? '' : 's'})
                         </span>
-                        <button class="btn-action-blueprint" onclick="abrirModalC3DConHojas('${escHtml(codPlano)}', '${escHtml(calloutPieza)}', '${escHtml(viewPieza)}')">
+                        <button class="btn-action-blueprint" onclick="abrirModalC3DConHojas('${escHtml(codPlano)}', '${escHtml(calloutPieza)}', '${escHtml(viewPieza)}', '${escHtml(p.codigo)}')">
                             ${textoBtnPlano}
                         </button>
                     </div>
-                    <div style="background:#fff; border-radius:6px; padding:10px; display:flex; justify-content:center; cursor:pointer;" onclick="abrirModalC3DConHojas('${escHtml(codPlano)}', '${escHtml(calloutPieza)}', '${escHtml(viewPieza)}')">
+                    <div style="background:#fff; border-radius:6px; padding:10px; display:flex; justify-content:center; cursor:pointer;" onclick="abrirModalC3DConHojas('${escHtml(codPlano)}', '${escHtml(calloutPieza)}', '${escHtml(viewPieza)}', '${escHtml(p.codigo)}')">
                         <img src="${escHtml(p.diagramas[0].url)}" style="max-width:100%; max-height:210px; object-fit:contain;" alt="Vista previa del plano">
                     </div>
                 </div>
@@ -319,7 +326,7 @@ async function mostrarDetalle(codigo) {
                                 return `
                                     <tr class="${esActual ? 'selected-bom-row' : ''}" onclick="mostrarDetalle('${escHtml(b.codigo_parte)}')">
                                         <td>
-                                            <span class="callout-badge" title="Ver este globo en el plano" onclick="event.stopPropagation(); abrirModalC3DConHojas('${escHtml(codPlano)}', '${escHtml(b.callout)}', '${escHtml((b.vistas && b.vistas[0]) || b.view_id || '')}')">${escHtml(b.callout)}</span>
+                                            <span class="callout-badge" title="Ver este globo en el plano" onclick="event.stopPropagation(); abrirModalC3DConHojas('${escHtml(codPlano)}', '${escHtml(b.callout)}', '${escHtml((b.vistas && b.vistas[0]) || b.view_id || '')}', '${escHtml(b.codigo_parte)}')">${escHtml(b.callout)}</span>
                                         </td>
                                         <td style="font-family:var(--font-mono); font-weight:600; color:var(--amber-400);">${escHtml(b.codigo_parte)}</td>
                                         <td style="font-size:11.5px;">${escHtml(b.nombre_parte)}</td>
@@ -353,18 +360,312 @@ function seleccionarFoto(url, thumbEl) {
     if (thumbEl) thumbEl.classList.add('active');
 }
 
-// ---------- MODAL C3D CON SANITIZACIÓN SVG Y AUTO-FOCO EN GLOBO ----------
-async function abrirModalC3DConHojas(codigoSubgrupo, calloutInicial = '', viewInicial = '') {
+// ============================================================================
+// MOTOR CAD VECTORIAL C3D: INDEXACIÓN CORTONA2D (<a vm2d:name>), ZOOM Y HUD
+// ============================================================================
+function _normCallout(val) {
+    const s = String(val == null ? '' : val).trim();
+    if (!s) return '';
+    if (/^\d+$/.test(s)) return String(parseInt(s, 10));
+    return s.toUpperCase();
+}
+
+function _extraerTokensCallout(raw) {
+    const txt = String(raw || '').trim();
+    if (!txt) return [];
+    // Soporta globos simples ("25") y compuestos ("25/32", "18/38", "/39", "12,14", "5-6")
+    const partes = txt.split(/[\/,;&\s]+/).map(x => x.replace(/^[(\[]+|[)\].]+$/g, '').trim()).filter(Boolean);
+    const out = [];
+    for (const p of partes) {
+        if (/^\d{1,4}[A-Za-z]?$/.test(p)) {
+            const k = _normCallout(p);
+            if (k && !out.includes(k)) out.push(k);
+        }
+    }
+    return out;
+}
+
+function obtenerViewBoxSvg(svg) {
+    if (!svg) return { x: 0, y: 0, width: 911, height: 590 };
+    try {
+        if (svg.viewBox && svg.viewBox.baseVal && svg.viewBox.baseVal.width > 0 && svg.viewBox.baseVal.height > 0) {
+            const b = svg.viewBox.baseVal;
+            return { x: b.x, y: b.y, width: b.width, height: b.height };
+        }
+    } catch (e) {}
+    const vbAttr = (svg.getAttribute('viewBox') || '').trim();
+    if (vbAttr) {
+        const nums = vbAttr.split(/[\s,]+/).map(Number);
+        if (nums.length === 4 && nums[2] > 0 && nums[3] > 0 && nums.every(Number.isFinite)) {
+            return { x: nums[0], y: nums[1], width: nums[2], height: nums[3] };
+        }
+    }
+    const w = parseFloat(svg.getAttribute('width')) || 911;
+    const h = parseFloat(svg.getAttribute('height')) || 590;
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    return { x: 0, y: 0, width: w, height: h };
+}
+
+function _parsearTransformAttr(attrStr) {
+    // Matriz identidad 2D [a, b, c, d, e, f]
+    let m = [1, 0, 0, 1, 0, 0];
+    if (!attrStr) return m;
+    const mult = (m1, m2) => [
+        m1[0] * m2[0] + m1[2] * m2[1],
+        m1[1] * m2[0] + m1[3] * m2[1],
+        m1[0] * m2[2] + m1[2] * m2[3],
+        m1[1] * m2[2] + m1[3] * m2[3],
+        m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+        m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+    ];
+    const re = /(matrix|translate|scale)\s*\(([^)]+)\)/gi;
+    let match;
+    while ((match = re.exec(attrStr)) !== null) {
+        const fn = match[1].toLowerCase();
+        const vals = match[2].trim().split(/[\s,]+/).map(Number);
+        if (fn === 'matrix' && vals.length >= 6) {
+            m = mult(m, vals.slice(0, 6));
+        } else if (fn === 'translate') {
+            m = mult(m, [1, 0, 0, 1, vals[0] || 0, vals[1] || 0]);
+        } else if (fn === 'scale') {
+            const sx = vals[0] ?? 1;
+            const sy = vals.length > 1 ? vals[1] : sx;
+            m = mult(m, [sx, 0, 0, sy, 0, 0]);
+        }
+    }
+    return m;
+}
+
+function _matrizAcumuladaHaciaSvg(svg, elem) {
+    const mult = (m1, m2) => [
+        m1[0] * m2[0] + m1[2] * m2[1],
+        m1[1] * m2[0] + m1[3] * m2[1],
+        m1[0] * m2[2] + m1[2] * m2[3],
+        m1[1] * m2[2] + m1[3] * m2[3],
+        m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+        m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+    ];
+    let total = [1, 0, 0, 1, 0, 0];
+    let cur = elem;
+    while (cur && cur !== svg && cur.nodeType === 1) {
+        let localM = null;
+        try {
+            if (cur.transform && cur.transform.baseVal && cur.transform.baseVal.numberOfItems > 0) {
+                const cons = cur.transform.baseVal.consolidate();
+                if (cons && cons.matrix) {
+                    const mx = cons.matrix;
+                    localM = [mx.a, mx.b, mx.c, mx.d, mx.e, mx.f];
+                }
+            }
+        } catch (e) {}
+        if (!localM) {
+            const tAttr = cur.getAttribute('transform');
+            if (tAttr) localM = _parsearTransformAttr(tAttr);
+        }
+        if (localM) total = mult(localM, total);
+        cur = cur.parentNode;
+    }
+    return total;
+}
+
+function _cajaDesdePathD(dStr) {
+    if (!dStr) return null;
+    // Extrae pares numéricos en comandos absolutos M/L/C típicos de Cortona2D
+    const tokens = dStr.match(/[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi);
+    if (!tokens) return null;
+    let cmd = 'M', cx = 0, cy = 0;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const regPt = (px, py) => {
+        if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+        if (px < minX) minX = px;
+        if (py < minY) minY = py;
+        if (px > maxX) maxX = px;
+        if (py > maxY) maxY = py;
+    };
+    let i = 0;
+    while (i < tokens.length) {
+        const tk = tokens[i];
+        if (/^[A-Za-z]$/.test(tk)) {
+            cmd = tk;
+            i++;
+            if (cmd === 'Z' || cmd === 'z') continue;
+        }
+        if (cmd === 'M' || cmd === 'L' || cmd === 'T') {
+            cx = parseFloat(tokens[i++]); cy = parseFloat(tokens[i++]);
+            regPt(cx, cy);
+            if (cmd === 'M') cmd = 'L';
+        } else if (cmd === 'm' || cmd === 'l' || cmd === 't') {
+            cx += parseFloat(tokens[i++]); cy += parseFloat(tokens[i++]);
+            regPt(cx, cy);
+            if (cmd === 'm') cmd = 'l';
+        } else if (cmd === 'H') {
+            cx = parseFloat(tokens[i++]); regPt(cx, cy);
+        } else if (cmd === 'h') {
+            cx += parseFloat(tokens[i++]); regPt(cx, cy);
+        } else if (cmd === 'V') {
+            cy = parseFloat(tokens[i++]); regPt(cx, cy);
+        } else if (cmd === 'v') {
+            cy += parseFloat(tokens[i++]); regPt(cx, cy);
+        } else if (cmd === 'C') {
+            regPt(parseFloat(tokens[i++]), parseFloat(tokens[i++]));
+            regPt(parseFloat(tokens[i++]), parseFloat(tokens[i++]));
+            cx = parseFloat(tokens[i++]); cy = parseFloat(tokens[i++]);
+            regPt(cx, cy);
+        } else if (cmd === 'c') {
+            regPt(cx + parseFloat(tokens[i++]), cy + parseFloat(tokens[i++]));
+            regPt(cx + parseFloat(tokens[i++]), cy + parseFloat(tokens[i++]));
+            cx += parseFloat(tokens[i++]); cy += parseFloat(tokens[i++]);
+            regPt(cx, cy);
+        } else {
+            i++;
+        }
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+    return { x: minX, y: minY, width: Math.max(maxX - minX, 2), height: Math.max(maxY - minY, 2) };
+}
+
+function calcularCajaEnViewBox(svg, elem) {
+    if (!svg || !elem) return null;
+    let localBox = null;
+    try {
+        if (typeof elem.getBBox === 'function') {
+            const b = elem.getBBox();
+            if (b && Number.isFinite(b.x) && Number.isFinite(b.y) && (b.width > 0 || b.height > 0)) {
+                localBox = { x: b.x, y: b.y, width: Math.max(b.width, 2), height: Math.max(b.height, 2) };
+            }
+        }
+    } catch (e) {}
+
+    const tag = (elem.localName || elem.tagName || '').toLowerCase();
+    if (!localBox && tag === 'path') {
+        localBox = _cajaDesdePathD(elem.getAttribute('d'));
+    }
+    if (!localBox && (elem.hasAttribute('x') || elem.hasAttribute('cx'))) {
+        const x = parseFloat(elem.getAttribute('x') || elem.getAttribute('cx') || '0');
+        const y = parseFloat(elem.getAttribute('y') || elem.getAttribute('cy') || '0');
+        const w = parseFloat(elem.getAttribute('width') || elem.getAttribute('r') || '12');
+        const h = parseFloat(elem.getAttribute('height') || elem.getAttribute('r') || '12');
+        localBox = { x, y: tag === 'text' ? y - h : y, width: Math.max(w, 4), height: Math.max(h, 4) };
+    }
+    if (!localBox) return null;
+
+    const m = _matrizAcumuladaHaciaSvg(svg, elem);
+    const esquinas = [
+        [localBox.x, localBox.y],
+        [localBox.x + localBox.width, localBox.y],
+        [localBox.x + localBox.width, localBox.y + localBox.height],
+        [localBox.x, localBox.y + localBox.height],
+    ].map(([px, py]) => [
+        m[0] * px + m[2] * py + m[4],
+        m[1] * px + m[3] * py + m[5],
+    ]);
+
+    const xs = esquinas.map(p => p[0]);
+    const ys = esquinas.map(p => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const w = Math.max(maxX - minX, 4);
+    const h = Math.max(maxY - minY, 4);
+    return { x: minX, y: minY, w, h, cx: minX + w / 2, cy: minY + h / 2 };
+}
+
+function indexarHotspotsSvg(svg) {
+    const mapa = new Map();
+    if (!svg) return mapa;
+
+    obtenerViewBoxSvg(svg);
+    if (!svg.getAttribute('preserveAspectRatio')) {
+        svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    }
+
+    const registrar = (calloutKey, anchorEl, shapeEl, fuente) => {
+        if (!calloutKey) return;
+        const caja = calcularCajaEnViewBox(svg, shapeEl || anchorEl);
+        if (!caja) return;
+        if (!mapa.has(calloutKey)) mapa.set(calloutKey, []);
+        const lista = mapa.get(calloutKey);
+        // Evitar duplicados exactos en la misma coordenada (<2 unidades de distancia)
+        if (lista.some(it => Math.hypot(it.cx - caja.cx, it.cy - caja.cy) < 2.5)) return;
+        lista.push({ callout: calloutKey, el: anchorEl, shapeEl: shapeEl || anchorEl, fuente, ...caja });
+    };
+
+    // CAPA 1 (PRIORIDAD MÁXIMA): Nodos <a> nativos de ParallelGraphics Cortona2D (vm2d:name / name)
+    svg.querySelectorAll('a').forEach(a => {
+        const raw = (
+            a.getAttribute('data-vm2d-callout') ||
+            a.getAttribute('vm2d:name') ||
+            a.getAttributeNS('http://www.cortona3d.com/vm2d', 'name') ||
+            a.getAttribute('name') ||
+            a.getAttribute('xlink:title') ||
+            ''
+        ).trim();
+        const tokens = _extraerTokensCallout(raw);
+        if (!tokens.length) return;
+        const shape = a.querySelector('path, rect, circle, ellipse, polygon, polyline, text') || a;
+        shape.style.pointerEvents = 'all';
+        shape.style.cursor = 'pointer';
+        a.style.cursor = 'pointer';
+        a.setAttribute('data-epc-callouts', tokens.join(','));
+        tokens.forEach(tk => registrar(tk, a, shape, 'cortona_a'));
+    });
+
+    // CAPA 2: Contenedores explícitos [id*="callout"], [id*="hotspot"], [data-callout], [data-item]
+    svg.querySelectorAll('[id*="callout" i], [id*="hotspot" i], [data-callout], [data-item]').forEach(c => {
+        const idRaw = (c.getAttribute('data-callout') || c.getAttribute('data-item') || c.getAttribute('id') || '').trim();
+        const m = idRaw.match(/(?:^|[_\-\s])(\d{1,4}[A-Za-z]?)$/);
+        if (!m) return;
+        const tk = _normCallout(m[1]);
+        if (tk && !mapa.has(tk)) {
+            const shape = c.querySelector('text, tspan, path, rect, circle') || c;
+            c.style.cursor = 'pointer';
+            c.setAttribute('data-epc-callouts', tk);
+            registrar(tk, c, shape, 'grupo_id');
+        }
+    });
+
+    // CAPA 3 (FALLBACK VECTORIAL): Etiquetas <text> y <tspan> para globos simples o compuestos (ej. "18/38")
+    svg.querySelectorAll('text, tspan').forEach(t => {
+        if (t.tagName.toLowerCase() === 'text' && t.querySelector('tspan')) return;
+        const raw = (t.textContent || '').trim();
+        if (!raw || raw.length > 14) return;
+        const tokens = _extraerTokensCallout(raw);
+        if (!tokens.length) return;
+        t.style.cursor = 'pointer';
+        t.setAttribute('data-epc-callouts', tokens.join(','));
+        tokens.forEach(tk => {
+            // Solo agregar de <text> si Cortona2D <a> no proveyó ya su rectángulo individual exacto
+            if (!mapa.has(tk)) {
+                registrar(tk, t, t, 'svg_text');
+            }
+        });
+    });
+
+    return mapa;
+}
+
+async function abrirModalC3DConHojas(codigoSubgrupo, calloutInicial = '', viewInicial = '', codigoOemPreferido = '') {
     subgrupoActivoModal = codigoSubgrupo;
+    calloutSeleccionadoActual = '';
+    filaBomSeleccionadaIdx = -1;
+    instanciaCalloutIdx = 0;
+
     $('#modal-c3d-titulo').textContent = `Plano de Despiece · ${codigoSubgrupo}`;
     $('#modal-bom-tbody').innerHTML = '<tr><td colspan="4" class="placeholder-box">Cargando piezas...</td></tr>';
     $('#modal-sheet-wrap').style.display = 'none';
+    const statsPill = $('#modal-c3d-stats-pill');
+    if (statsPill) statsPill.style.display = 'none';
+    const buscadorInput = $('#modal-bom-search');
+    if (buscadorInput) buscadorInput.value = '';
+    const clearBtn = $('#modal-bom-search-clear');
+    if (clearBtn) clearBtn.style.display = 'none';
+    ocultarHudYTooltipSvg();
+
     const wrapper = $('#modal-svg-wrapper');
     wrapper.querySelectorAll('svg, .placeholder-box').forEach(n => n.remove());
     wrapper.insertAdjacentHTML('beforeend', '<div class="placeholder-box" style="color:#334155;">Cargando plano vectorial...</div>');
     $('#modal-c3d').classList.add('active');
 
-    resetZoomSvg();
+    resetZoomSvg(false);
 
     try {
         const resHojas = await fetch(`/api/parte/${encodeURIComponent(codigoSubgrupo)}?vin=${encodeURIComponent(vinActivo || '')}`);
@@ -381,14 +682,15 @@ async function abrirModalC3DConHojas(codigoSubgrupo, calloutInicial = '', viewIn
 
             let idxElegido = 0;
             if (viewInicial) {
-                const encontrado = hojasDisponibles.findIndex(h => (h.view_id || '').toLowerCase() === viewInicial.toLowerCase());
+                const vLow = viewInicial.toLowerCase();
+                const encontrado = hojasDisponibles.findIndex(h => (h.view_id || '').toLowerCase() === vLow);
                 if (encontrado >= 0) idxElegido = encontrado;
             }
             sel.value = String(idxElegido);
-            await cargarHojaEnModal(idxElegido, calloutInicial);
+            await cargarHojaEnModal(idxElegido, calloutInicial, codigoOemPreferido);
         } else {
-            $('#modal-svg-wrapper').querySelectorAll('svg, .placeholder-box').forEach(n => n.remove());
-            $('#modal-svg-wrapper').insertAdjacentHTML('beforeend', '<div class="placeholder-box" style="color:#000;">No hay planos SVG registrados para este ensamble.</div>');
+            wrapper.querySelectorAll('svg, .placeholder-box').forEach(n => n.remove());
+            wrapper.insertAdjacentHTML('beforeend', '<div class="placeholder-box" style="color:#000;">No hay planos SVG registrados para este ensamble.</div>');
         }
     } catch (e) {
         console.error('Error abriendo modal C3D:', e);
@@ -407,20 +709,43 @@ function navegarHojaDelta(delta) {
     cargarHojaEnModal(nuevo);
 }
 
-async function cargarHojaEnModal(indice, calloutPreseleccion = '') {
+function ocultarHudYTooltipSvg() {
+    const hud = $('#svg-selected-hud');
+    if (hud) hud.style.display = 'none';
+    const tt = $('#svg-hover-tooltip');
+    if (tt) tt.style.display = 'none';
+    const btnRec = $('#btn-svg-recentrar');
+    if (btnRec) btnRec.style.display = 'none';
+}
+
+async function cargarHojaEnModal(indice, calloutPreseleccion = '', codigoOemPreferido = '') {
     hojaIndiceActual = indice;
     const hoja = hojasDisponibles[indice];
     if (!hoja) return;
 
-    resetZoomSvg();
+    calloutSeleccionadoActual = '';
+    filaBomSeleccionadaIdx = -1;
+    instanciaCalloutIdx = 0;
+    mapaHotspotsActual = new Map();
+    bomLaminaActual = [];
+    ocultarHudYTooltipSvg();
+    resetZoomSvg(false);
+
     const wrapper = $('#modal-svg-wrapper');
     wrapper.querySelectorAll('svg, .placeholder-box').forEach(s => s.remove());
     wrapper.insertAdjacentHTML('beforeend', '<div class="placeholder-box" style="color:#334155;">Cargando lámina vectorial...</div>');
     $('#modal-bom-tbody').innerHTML = '<tr><td colspan="4" class="placeholder-box">Cargando piezas de la lámina...</td></tr>';
 
     try {
-        const resSvg = await fetch(hoja.url);
-        const svgText = await resSvg.text();
+        const viewParam = encodeURIComponent(hoja.view_id || '');
+        const codParam = encodeURIComponent(subgrupoActivoModal);
+        const vinParam = encodeURIComponent(vinActivo || '');
+
+        const [resSvg, resBom] = await Promise.all([
+            fetch(hoja.url),
+            fetch(`/api/bom/${codParam}?vin=${vinParam}&view_id=${viewParam}`),
+        ]);
+        const [svgText, dataBom] = await Promise.all([resSvg.text(), resBom.json()]);
 
         wrapper.querySelectorAll('svg, .placeholder-box').forEach(s => s.remove());
 
@@ -428,39 +753,58 @@ async function cargarHojaEnModal(indice, calloutPreseleccion = '') {
         if (svgLimpio) {
             svgLimpio.id = 'diagrama-svg-interactivo';
             wrapper.appendChild(svgLimpio);
+            mapaHotspotsActual = indexarHotspotsSvg(svgLimpio);
             vincularEventosSvg(svgLimpio);
         } else {
             wrapper.insertAdjacentHTML('beforeend', '<div class="placeholder-box" style="color:#000;">No se pudo procesar el dibujo vectorial.</div>');
         }
 
-        const viewParam = encodeURIComponent(hoja.view_id || '');
-        const codParam = encodeURIComponent(subgrupoActivoModal);
-        const vinParam = encodeURIComponent(vinActivo || '');
+        bomLaminaActual = dataBom.bom || [];
+        const statsPill = $('#modal-c3d-stats-pill');
+        if (statsPill) {
+            statsPill.textContent = `🎯 ${mapaHotspotsActual.size} globos interactivos`;
+            statsPill.style.display = mapaHotspotsActual.size > 0 ? 'inline-block' : 'none';
+        }
 
-        const resBom = await fetch(`/api/bom/${codParam}?vin=${vinParam}&view_id=${viewParam}`);
-        const dataBom = await resBom.json();
+        renderizarTablaBomModal();
 
-        if (dataBom.bom && dataBom.bom.length) {
-            $('#modal-bom-tbody').innerHTML = dataBom.bom.map(b => `
-                <tr id="bom-row-${escHtml(b.callout)}" onclick="resaltarDesdeTabla('${escHtml(b.callout)}')">
-                    <td><span class="callout-badge">${escHtml(b.callout)}</span></td>
-                    <td style="font-family:var(--font-mono); font-weight:600; color:var(--amber-400);">
-                        ${escHtml(b.codigo_parte)}
-                        <button class="btn-copy" style="margin-left:6px; padding:1px 5px; font-size:9.5px;" title="Ver foto y ficha técnica" onclick="event.stopPropagation(); cerrarModalC3D(); mostrarDetalle('${escHtml(b.codigo_parte)}')">Ficha ↗</button>
-                    </td>
-                    <td>${escHtml(b.nombre_parte)}</td>
-                    <td style="white-space:nowrap;">
-                        ${escHtml(b.cantidad || 1)}
-                        <button class="btn-copy" style="margin-left:4px; padding:1px 5px; font-size:10px; color:var(--amber-400);" title="Agregar a Lista de Pedido" data-cod="${escHtml(b.codigo_parte)}" data-nom="${escHtml(b.nombre_parte)}" data-cant="${escHtml(b.cantidad || 1)}" onclick="event.stopPropagation(); agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant)">+</button>
-                    </td>
-                </tr>
-            `).join('');
-
-            if (calloutPreseleccion) {
-                setTimeout(() => resaltarDesdeTabla(calloutPreseleccion), 120);
+        if (calloutPreseleccion || codigoOemPreferido) {
+            let kPre = _normCallout(calloutPreseleccion);
+            if (!kPre && codigoOemPreferido) {
+                const codUp0 = codigoOemPreferido.trim().toUpperCase();
+                const hit0 = bomLaminaActual.find(b => (b.codigo_parte || '').trim().toUpperCase() === codUp0);
+                if (hit0 && hit0.callout) kPre = _normCallout(hit0.callout);
             }
-        } else {
-            $('#modal-bom-tbody').innerHTML = '<tr><td colspan="4" class="placeholder-box">No se encontraron piezas exclusivas para esta vista.</td></tr>';
+            // Si hay múltiples hojas y el globo pedido vive en otra lámina, saltar automáticamente
+            if (kPre && !mapaHotspotsActual.has(kPre) && hojasDisponibles.length > 1 && !_buscandoHojaAlterna) {
+                const otraIdx = await _buscarIndiceHojaConCallout(kPre, indice);
+                if (otraIdx >= 0) {
+                    _buscandoHojaAlterna = true;
+                    const sel = $('#modal-sheet-select');
+                    if (sel) sel.value = String(otraIdx);
+                    await cargarHojaEnModal(otraIdx, kPre, codigoOemPreferido);
+                    _buscandoHojaAlterna = false;
+                    return;
+                }
+            }
+
+            let idxFilaObjetivo = -1;
+            if (codigoOemPreferido) {
+                const codUp = codigoOemPreferido.trim().toUpperCase();
+                idxFilaObjetivo = bomLaminaActual.findIndex(
+                    b => (b.codigo_parte || '').trim().toUpperCase() === codUp && (!kPre || _normCallout(b.callout) === kPre)
+                );
+                if (idxFilaObjetivo < 0) {
+                    idxFilaObjetivo = bomLaminaActual.findIndex(b => (b.codigo_parte || '').trim().toUpperCase() === codUp);
+                }
+            }
+            if (idxFilaObjetivo < 0 && kPre) {
+                idxFilaObjetivo = bomLaminaActual.findIndex(b => _normCallout(b.callout) === kPre);
+            }
+            const calloutFinal = idxFilaObjetivo >= 0 ? bomLaminaActual[idxFilaObjetivo].callout : (calloutPreseleccion || kPre);
+            if (calloutFinal) {
+                requestAnimationFrame(() => resaltarDesdeTabla(calloutFinal, idxFilaObjetivo, true));
+            }
         }
     } catch (e) {
         console.error('Error cargando hoja y tabla:', e);
@@ -468,170 +812,570 @@ async function cargarHojaEnModal(indice, calloutPreseleccion = '') {
     }
 }
 
-function buscarElementoCallout(svg, callout) {
-    const cStr = String(callout || '').trim();
-    if (!cStr) return null;
-    const textos = Array.from(svg.querySelectorAll('text, tspan'));
-
-    for (const t of textos) {
-        if (t.textContent.trim() === cStr) return t;
+async function _buscarIndiceHojaConCallout(calloutNorm, excluirIdx) {
+    for (let i = 0; i < hojasDisponibles.length; i++) {
+        if (i === excluirIdx) continue;
+        try {
+            const r = await fetch(hojasDisponibles[i].url);
+            if (!r.ok) continue;
+            const txt = await r.text();
+            const svgTmp = sanitizarSvgTexto(txt);
+            if (!svgTmp) continue;
+            // Escaneo ligero sobre atributos data-vm2d-callout y textos
+            for (const a of svgTmp.querySelectorAll('a')) {
+                const tks = _extraerTokensCallout(a.getAttribute('data-vm2d-callout') || a.getAttribute('name') || '');
+                if (tks.includes(calloutNorm)) return i;
+            }
+            for (const t of svgTmp.querySelectorAll('text, tspan')) {
+                if (_extraerTokensCallout(t.textContent || '').includes(calloutNorm)) return i;
+            }
+        } catch (e) {}
     }
-    for (const t of textos) {
-        const limpio = t.textContent.trim().replace(/[^0-9A-Za-z]/g, '');
-        if (limpio === cStr) return t;
-    }
-    const regexPalabra = new RegExp(`\\b${cStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
-    for (const t of textos) {
-        if (regexPalabra.test(t.textContent.trim())) return t;
-    }
-    const contenedores = Array.from(svg.querySelectorAll('[id*="callout" i], [id*="hotspot" i], [data-callout], [data-item]'));
-    for (const c of contenedores) {
-        const idVal = (c.getAttribute('id') || c.getAttribute('data-callout') || c.getAttribute('data-item') || '').toLowerCase();
-        if (idVal.endsWith(`_${cStr.toLowerCase()}`) || idVal.endsWith(`-${cStr.toLowerCase()}`) || idVal === cStr.toLowerCase()) {
-            return c.querySelector('text, tspan') || c;
-        }
-    }
-    return null;
+    return -1;
 }
 
-function resaltarDesdeTabla(callout) {
-    $$('#modal-bom-tbody tr').forEach(r => r.classList.remove('selected-bom-row'));
-    const fila = document.getElementById(`bom-row-${callout}`);
-    if (fila) {
-        fila.classList.add('selected-bom-row');
-        fila.scrollIntoView({ behavior: 'smooth', block: 'center' });
+function renderizarTablaBomModal() {
+    const tbody = $('#modal-bom-tbody');
+    const statusEl = $('#modal-bom-filter-status');
+    const qRaw = (($('#modal-bom-search') && $('#modal-bom-search').value) || '').trim();
+    const qLow = qRaw.toLowerCase();
+    const qNorm = qRaw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+
+    if (!bomLaminaActual.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="placeholder-box">No se encontraron piezas registradas para esta lámina.</td></tr>';
+        if (statusEl) statusEl.innerHTML = '<span>0 piezas en esta lámina</span>';
+        return;
     }
+
+    let visibles = 0;
+    const calloutsCoincidentesFiltro = new Set();
+
+    tbody.innerHTML = bomLaminaActual.map((b, idx) => {
+        const cStr = String(b.callout || '').trim();
+        const cNorm = _normCallout(cStr);
+        const cod = String(b.codigo_parte || '').trim();
+        const nom = String(b.nombre_parte || '').trim();
+        const tieneHotspot = mapaHotspotsActual.has(cNorm);
+
+        let pasaFiltro = true;
+        if (qRaw) {
+            const codClean = cod.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+            pasaFiltro = (
+                cStr.toLowerCase().includes(qLow) ||
+                cNorm === _normCallout(qRaw) ||
+                cod.toLowerCase().includes(qLow) ||
+                (qNorm.length >= 2 && codClean.includes(qNorm)) ||
+                nom.toLowerCase().includes(qLow)
+            );
+        }
+        if (!pasaFiltro) return '';
+        visibles++;
+        if (qRaw && tieneHotspot) calloutsCoincidentesFiltro.add(cNorm);
+
+        const badgeCls = tieneHotspot ? 'callout-badge' : 'callout-badge unmapped';
+        const badgeTitle = tieneHotspot
+            ? `Globo #${cStr} ubicado en plano (clic para enfocar)`
+            : `Ítem #${cStr} sin globo dibujado en esta lámina`;
+
+        return `
+            <tr id="bom-row-idx-${idx}" data-row-idx="${idx}" data-callout-norm="${escHtml(cNorm)}" onclick="resaltarDesdeTabla('${escHtml(cStr)}', ${idx}, true)">
+                <td><span class="${badgeCls}" title="${escHtml(badgeTitle)}">${tieneHotspot ? '' : '○ '}${escHtml(cStr)}</span></td>
+                <td style="font-family:var(--font-mono); font-weight:600; color:var(--amber-400);">
+                    ${escHtml(cod)}
+                    <button class="btn-copy" style="margin-left:5px; padding:1px 5px; font-size:9.5px;" title="Abrir ficha técnica y fotos" onclick="event.stopPropagation(); cerrarModalC3D(); mostrarDetalle('${escHtml(cod)}')">Ficha ↗</button>
+                </td>
+                <td>${escHtml(nom)}</td>
+                <td style="white-space:nowrap;">
+                    ${escHtml(b.cantidad || 1)}
+                    <button class="btn-copy" style="margin-left:4px; padding:1px 5px; font-size:10px; color:var(--amber-400);" title="Agregar a Lista de Pedido" data-cod="${escHtml(cod)}" data-nom="${escHtml(nom)}" data-cant="${escHtml(b.cantidad || 1)}" onclick="event.stopPropagation(); agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant)">+</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+
+    if (visibles === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="placeholder-box">Ninguna pieza de esta lámina coincide con «${escHtml(qRaw)}».</td></tr>`;
+    }
+
+    if (statusEl) {
+        if (qRaw) {
+            statusEl.innerHTML = `<span style="color:var(--amber-400); font-weight:600;">${visibles} coincidencia${visibles === 1 ? '' : 's'} de ${bomLaminaActual.length}</span><span>Enter para enfocar</span>`;
+        } else {
+            const conGlobo = bomLaminaActual.filter(b => mapaHotspotsActual.has(_normCallout(b.callout))).length;
+            statusEl.innerHTML = `<span>${bomLaminaActual.length} piezas (${conGlobo} con globo activo en dibujo)</span>`;
+        }
+    }
+
+    dibujarFiltroMultipleEnSvg(qRaw ? [...calloutsCoincidentesFiltro] : []);
+
+    // Re-aplicar resaltado visual en tabla si había selección activa
+    if (calloutSeleccionadoActual) {
+        _marcarFilasSeleccionadas(calloutSeleccionadoActual, filaBomSeleccionadaIdx, false);
+    }
+}
+
+function filtrarBomEnPlano(valor, limpiarInput = false) {
+    const inp = $('#modal-bom-search');
+    if (limpiarInput && inp) inp.value = '';
+    const v = limpiarInput ? '' : valor;
+    const clearBtn = $('#modal-bom-search-clear');
+    if (clearBtn) clearBtn.style.display = v && v.trim() ? 'block' : 'none';
+    renderizarTablaBomModal();
+}
+
+function manejarTeclasBuscadorPlano(ev) {
+    if (ev.key === 'Enter') {
+        ev.preventDefault();
+        const primera = $('#modal-bom-tbody tr[data-row-idx]');
+        if (primera) {
+            const rIdx = parseInt(primera.dataset.rowIdx, 10);
+            const item = bomLaminaActual[rIdx];
+            if (item) resaltarDesdeTabla(item.callout, rIdx, true);
+        }
+    } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        navegarFilaBomDelta(ev.key === 'ArrowDown' ? 1 : -1);
+    }
+}
+
+function navegarFilaBomDelta(delta) {
+    const filas = $$('#modal-bom-tbody tr[data-row-idx]');
+    if (!filas.length) return;
+    let posActual = filas.findIndex(tr => parseInt(tr.dataset.rowIdx, 10) === filaBomSeleccionadaIdx);
+    if (posActual < 0) posActual = delta > 0 ? -1 : 0;
+    const nuevaPos = Math.max(0, Math.min(filas.length - 1, posActual + delta));
+    const rIdx = parseInt(filas[nuevaPos].dataset.rowIdx, 10);
+    const item = bomLaminaActual[rIdx];
+    if (item) resaltarDesdeTabla(item.callout, rIdx, true);
+}
+
+function _asegurarCapaSvg(svg, idCapa) {
+    let g = svg.querySelector(`#${idCapa}`);
+    if (!g) {
+        g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        g.id = idCapa;
+        g.style.pointerEvents = 'none';
+        svg.appendChild(g);
+    }
+    return g;
+}
+
+function dibujarFiltroMultipleEnSvg(calloutKeys) {
+    const svg = $('#modal-svg-wrapper svg');
+    if (!svg) return;
+    const layer = _asegurarCapaSvg(svg, 'epc-filter-layer');
+    if (!calloutKeys || !calloutKeys.length) {
+        layer.innerHTML = '';
+        return;
+    }
+    const vb = obtenerViewBoxSvg(svg);
+    const u = Math.max(vb.width, vb.height) / 900;
+    const pad = 3.5 * u;
+    const sw = 1.8 * u;
+
+    const fragmentos = [];
+    calloutKeys.forEach(k => {
+        const pts = mapaHotspotsActual.get(k) || [];
+        pts.forEach(pt => {
+            fragmentos.push(
+                `<rect x="${pt.x - pad}" y="${pt.y - pad}" width="${pt.w + pad * 2}" height="${pt.h + pad * 2}" rx="${3 * u}" fill="rgba(16, 185, 129, 0.22)" stroke="#10b981" stroke-width="${sw}" />`
+            );
+        });
+    });
+    layer.innerHTML = fragmentos.join('');
+}
+
+function _marcarFilasSeleccionadas(cNorm, rowIdxPreferido, hacerScroll = true) {
+    $$('#modal-bom-tbody tr').forEach(r => {
+        r.classList.remove('selected-bom-row', 'secondary-bom-match');
+    });
+    let filaPrincipal = null;
+    if (rowIdxPreferido >= 0) {
+        filaPrincipal = document.getElementById(`bom-row-idx-${rowIdxPreferido}`);
+    }
+    $$('#modal-bom-tbody tr[data-callout-norm]').forEach(tr => {
+        if (tr.dataset.calloutNorm === cNorm) {
+            if (!filaPrincipal) filaPrincipal = tr;
+            if (tr === filaPrincipal) tr.classList.add('selected-bom-row');
+            else tr.classList.add('secondary-bom-match');
+        }
+    });
+    if (filaPrincipal && hacerScroll) {
+        filaPrincipal.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+}
+
+async function resaltarDesdeTabla(callout, rowIdx = -1, autoZoom = true) {
+    const cStr = String(callout || '').trim();
+    const cNorm = _normCallout(cStr);
+    if (!cNorm) return;
+
+    // Si el usuario vuelve a hacer clic en la misma pieza y existen varios globos iguales en el plano, ciclar entre instancias
+    const puntosEnHoja = mapaHotspotsActual.get(cNorm) || [];
+    if (
+        cNorm === calloutSeleccionadoActual &&
+        (rowIdx < 0 || rowIdx === filaBomSeleccionadaIdx) &&
+        puntosEnHoja.length > 1
+    ) {
+        instanciaCalloutIdx = (instanciaCalloutIdx + 1) % puntosEnHoja.length;
+    } else {
+        instanciaCalloutIdx = 0;
+    }
+
+    calloutSeleccionadoActual = cNorm;
+    if (rowIdx < 0) {
+        rowIdx = bomLaminaActual.findIndex(b => _normCallout(b.callout) === cNorm);
+    }
+    filaBomSeleccionadaIdx = rowIdx;
+
+    _marcarFilasSeleccionadas(cNorm, rowIdx, true);
 
     const svg = $('#modal-svg-wrapper svg');
     if (!svg) return;
-    const nodoEncontrado = buscarElementoCallout(svg, callout);
-    if (!nodoEncontrado) return;
 
-    const elemRect = nodoEncontrado.getBoundingClientRect();
-    const screenX = elemRect.left + elemRect.width / 2;
-    const screenY = elemRect.top + elemRect.height / 2;
+    const radarLayer = _asegurarCapaSvg(svg, 'epc-radar-layer');
 
-    const pt = svg.createSVGPoint();
-    pt.x = screenX;
-    pt.y = screenY;
+    // Si el globo NO existe en esta lámina: limpiar SIEMPRE cualquier radar viejo (nunca dejar otro globo marcado por error)
+    if (!puntosEnHoja.length) {
+        radarLayer.innerHTML = '';
+        svg.querySelectorAll('.svg-callout-highlight').forEach(t => t.classList.remove('svg-callout-highlight'));
 
-    let cx = pt.x, cy = pt.y, radio = 18;
-    try {
-        const svgCTM = svg.getScreenCTM();
-        if (svgCTM) {
-            const rootPt = pt.matrixTransform(svgCTM.inverse());
-            cx = rootPt.x;
-            cy = rootPt.y;
-            const ptRad = svg.createSVGPoint();
-            ptRad.x = screenX + 18;
-            ptRad.y = screenY;
-            const rootPtRad = ptRad.matrixTransform(svgCTM.inverse());
-            radio = Math.max(Math.abs(rootPtRad.x - cx), 14);
+        if (hojasDisponibles.length > 1 && !_buscandoHojaAlterna) {
+            const otraHoja = await _buscarIndiceHojaConCallout(cNorm, hojaIndiceActual);
+            if (otraHoja >= 0) {
+                mostrarToast(`Globo #${cStr} ubicado en Lámina ${otraHoja + 1}`, 'info');
+                _buscandoHojaAlterna = true;
+                const sel = $('#modal-sheet-select');
+                if (sel) sel.value = String(otraHoja);
+                const codOem = rowIdx >= 0 && bomLaminaActual[rowIdx] ? bomLaminaActual[rowIdx].codigo_parte : '';
+                await cargarHojaEnModal(otraHoja, cStr, codOem);
+                _buscandoHojaAlterna = false;
+                return;
+            }
         }
-    } catch (err) { /* ignore CTM fallback */ }
-
-    let overlay = svg.querySelector('#epc-radar-layer');
-    if (!overlay) {
-        overlay = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-        overlay.id = 'epc-radar-layer';
-        svg.appendChild(overlay);
+        actualizarHudSeleccionado(cStr, rowIdx, 0, 0);
+        return;
     }
 
-    overlay.innerHTML = `
-        <circle cx="${cx}" cy="${cy}" r="${radio * 0.4}" fill="#f59e0b" stroke="#ffffff" stroke-width="2" filter="drop-shadow(0 0 6px #f59e0b)" pointer-events="none" />
-        <circle cx="${cx}" cy="${cy}" r="${radio}" fill="none" stroke="#f59e0b" pointer-events="none">
-            <animate attributeName="r" values="${radio * 0.4};${radio * 2.2}" dur="1.4s" repeatCount="indefinite" />
-            <animate attributeName="stroke-opacity" values="1;0" dur="1.4s" repeatCount="indefinite" />
-            <animate attributeName="stroke-width" values="3;0.5" dur="1.4s" repeatCount="indefinite" />
-        </circle>
-        <circle cx="${cx}" cy="${cy}" r="${radio}" fill="none" stroke="#f59e0b" pointer-events="none">
-            <animate attributeName="r" values="${radio * 0.4};${radio * 2.2}" dur="1.4s" begin="0.45s" repeatCount="indefinite" />
-            <animate attributeName="stroke-opacity" values="1;0" dur="1.4s" begin="0.45s" repeatCount="indefinite" />
-            <animate attributeName="stroke-width" values="3;0.5" dur="1.4s" begin="0.45s" repeatCount="indefinite" />
-        </circle>
-        <line x1="${cx - radio * 2}" y1="${cy}" x2="${cx + radio * 2}" y2="${cy}" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="3, 3" pointer-events="none" />
-        <line x1="${cx}" y1="${cy - radio * 2}" x2="${cx}" y2="${cy + radio * 2}" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="3, 3" pointer-events="none" />
-    `;
+    const ptActivo = puntosEnHoja[instanciaCalloutIdx] || puntosEnHoja[0];
+    dibujarRadarCadEnSvg(svg, puntosEnHoja, instanciaCalloutIdx, cStr);
 
-    svg.querySelectorAll('text, tspan').forEach(t => t.classList.remove('svg-callout-highlight'));
-    nodoEncontrado.classList.add('svg-callout-highlight');
-    autoCentrarEnElemento(nodoEncontrado);
+    svg.querySelectorAll('.svg-callout-highlight').forEach(t => t.classList.remove('svg-callout-highlight'));
+    if ((ptActivo.el.localName || '').toLowerCase() === 'text' || (ptActivo.el.localName || '').toLowerCase() === 'tspan') {
+        ptActivo.el.classList.add('svg-callout-highlight');
+    }
+
+    actualizarHudSeleccionado(cStr, rowIdx, instanciaCalloutIdx + 1, puntosEnHoja.length);
+    const btnRec = $('#btn-svg-recentrar');
+    if (btnRec) btnRec.style.display = 'inline-block';
+
+    if (autoZoom) {
+        centrarCamaraEnPuntoViewBox(svg, ptActivo.cx, ptActivo.cy, Math.max(svgScale, 2.15));
+    }
 }
 
-function autoCentrarEnElemento(targetElem) {
+function dibujarRadarCadEnSvg(svg, puntos, idxFoco, etiquetaGlobo) {
+    const radarLayer = _asegurarCapaSvg(svg, 'epc-radar-layer');
+    const vb = obtenerViewBoxSvg(svg);
+    const u = Math.max(vb.width, vb.height) / 900;
+
+    const partesSvg = [];
+
+    puntos.forEach((pt, idx) => {
+        const esFoco = idx === idxFoco;
+        const pad = (esFoco ? 4.5 : 3.2) * u;
+        const rx = pt.x - pad;
+        const ry = pt.y - pad;
+        const rw = pt.w + pad * 2;
+        const rh = pt.h + pad * 2;
+        const radio = Math.max(rw, rh) * 0.85;
+        const brk = Math.max(5 * u, Math.min(rw, rh) * 0.38);
+
+        if (!esFoco) {
+            // Instancias adicionales del mismo globo en la lámina
+            partesSvg.push(`
+                <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" rx="${3 * u}"
+                      fill="rgba(245, 158, 11, 0.16)" stroke="#f59e0b" stroke-width="${1.8 * u}" stroke-dasharray="${3 * u},${2 * u}" />
+            `);
+            return;
+        }
+
+        const pillTxt = `#${etiquetaGlobo}`;
+        const pillW = Math.max(20 * u, (pillTxt.length * 6.8 + 10) * u);
+        const pillH = 14.5 * u;
+        const pillX = pt.cx - pillW / 2;
+        const pillY = Math.max(vb.y + 2 * u, ry - pillH - 4.5 * u);
+
+        partesSvg.push(`
+            <!-- Ondas sonar exteriores (NO tapan el número interior) -->
+            <circle cx="${pt.cx}" cy="${pt.cy}" r="${radio}" fill="none" stroke="#f59e0b">
+                <animate attributeName="r" values="${radio * 0.75};${radio * 2.35}" dur="1.35s" repeatCount="indefinite" />
+                <animate attributeName="stroke-opacity" values="0.95;0" dur="1.35s" repeatCount="indefinite" />
+                <animate attributeName="stroke-width" values="${2.8 * u};${0.5 * u}" dur="1.35s" repeatCount="indefinite" />
+            </circle>
+            <circle cx="${pt.cx}" cy="${pt.cy}" r="${radio}" fill="none" stroke="#fbbf24">
+                <animate attributeName="r" values="${radio * 0.75};${radio * 2.35}" dur="1.35s" begin="0.45s" repeatCount="indefinite" />
+                <animate attributeName="stroke-opacity" values="0.85;0" dur="1.35s" begin="0.45s" repeatCount="indefinite" />
+                <animate attributeName="stroke-width" values="${2.4 * u};${0.4 * u}" dur="1.35s" begin="0.45s" repeatCount="indefinite" />
+            </circle>
+
+            <!-- Caja translúcida exacta sobre el rectángulo Cortona2D (el número queda 100% legible adentro) -->
+            <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" rx="${3.2 * u}"
+                  fill="rgba(245, 158, 11, 0.18)" stroke="#f59e0b" stroke-width="${2.1 * u}" />
+
+            <!-- Escuadras de precisión CAD en las 4 esquinas -->
+            <path d="M${rx - 2 * u},${ry + brk} L${rx - 2 * u},${ry - 2 * u} L${rx + brk},${ry - 2 * u}
+                     M${rx + rw - brk},${ry - 2 * u} L${rx + rw + 2 * u},${ry - 2 * u} L${rx + rw + 2 * u},${ry + brk}
+                     M${rx + rw + 2 * u},${ry + rh - brk} L${rx + rw + 2 * u},${ry + rh + 2 * u} L${rx + rw - brk},${ry + rh + 2 * u}
+                     M${rx + brk},${ry + rh + 2 * u} L${rx - 2 * u},${ry + rh + 2 * u} L${rx - 2 * u},${ry + rh - brk}"
+                  fill="none" stroke="#ea580c" stroke-width="${2.2 * u}" stroke-linecap="round" />
+
+            <!-- Etiqueta flotante superior con el número exacto seleccionado -->
+            <rect x="${pillX}" y="${pillY}" width="${pillW}" height="${pillH}" rx="${3.5 * u}"
+                  fill="#0f172a" stroke="#f59e0b" stroke-width="${1.3 * u}" />
+            <text x="${pt.cx}" y="${pillY + pillH * 0.74}" text-anchor="middle"
+                  fill="#fbbf24" font-family="JetBrains Mono, monospace" font-weight="800" font-size="${9.5 * u}">${escHtml(pillTxt)}</text>
+        `);
+    });
+
+    radarLayer.innerHTML = partesSvg.join('');
+}
+
+function actualizarHudSeleccionado(calloutStr, rowIdx, instActual, instTotal) {
+    const hud = $('#svg-selected-hud');
+    if (!hud) return;
+    const item = rowIdx >= 0 ? bomLaminaActual[rowIdx] : bomLaminaActual.find(b => _normCallout(b.callout) === _normCallout(calloutStr));
+    const variantesMismoGlobo = bomLaminaActual
+        .map((b, idx) => ({ b, idx }))
+        .filter(x => _normCallout(x.b.callout) === _normCallout(calloutStr));
+
+    if (!item) {
+        hud.style.display = 'flex';
+        hud.innerHTML = `
+            <div>
+                <span class="callout-badge">Globo #${escHtml(calloutStr)}</span>
+                <span style="margin-left:8px; font-size:12px; color:var(--text-secondary);">Seleccionado directamente en el plano</span>
+            </div>
+        `;
+        return;
+    }
+
+    const cod = item.codigo_parte || '';
+    const nom = item.nombre_parte || '';
+    const cant = item.cantidad || '1';
+
+    const selectorInstancias = instTotal > 1
+        ? `<button class="btn-copy" style="padding:2px 7px; font-size:10.5px; color:var(--amber-400); border-color:rgba(245,158,11,0.45);" onclick="resaltarDesdeTabla('${escHtml(calloutStr)}', ${rowIdx}, true)" title="Este globo aparece ${instTotal} veces en el plano. Clic para ir al siguiente.">🎯 Ubicación ${instActual}/${instTotal} ↻</button>`
+        : (instTotal === 0 ? `<span style="font-size:10.5px; color:#fca5a5;">○ Sin globo dibujado en esta vista</span>` : '');
+
+    const posVar = variantesMismoGlobo.findIndex(x => x.idx === rowIdx);
+    const nextVarIdx = variantesMismoGlobo.length > 1 ? variantesMismoGlobo[(posVar + 1) % variantesMismoGlobo.length].idx : -1;
+    const btnVariantes = variantesMismoGlobo.length > 1
+        ? `<button class="btn-copy" style="padding:2px 7px; font-size:10.5px;" onclick="resaltarDesdeTabla('${escHtml(calloutStr)}', ${nextVarIdx}, false)" title="Cambiar entre variantes OEM que comparten este globo">Variante ${(posVar >= 0 ? posVar + 1 : 1)}/${variantesMismoGlobo.length} ⇄</button>`
+        : '';
+
+    hud.style.display = 'flex';
+    hud.innerHTML = `
+        <div style="display:flex; align-items:center; gap:9px; min-width:0; flex-wrap:wrap;">
+            <span class="callout-badge">#${escHtml(calloutStr)}</span>
+            <span style="font-family:var(--font-mono); font-weight:800; font-size:13px; color:var(--amber-400);">${escHtml(cod)}</span>
+            <span style="font-size:12px; color:#f8fafc; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:290px;">${escHtml(nom)}</span>
+            <span style="font-size:11px; color:var(--text-muted);">Cant: <b style="color:#fff;">${escHtml(cant)}</b></span>
+            ${selectorInstancias}
+            ${btnVariantes}
+        </div>
+        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+            <button class="btn-copy" onclick="copiarTextoSeguro('${escHtml(cod)}', 'Código OEM copiado')">Copiar</button>
+            <button class="btn-copy" style="color:#93c5fd; border-color:rgba(59,130,246,0.4);" onclick="cerrarModalC3D(); mostrarDetalle('${escHtml(cod)}')">Ficha y Foto ↗</button>
+            <button class="btn-action-primary" style="padding:5px 10px;" data-cod="${escHtml(cod)}" data-nom="${escHtml(nom)}" data-cant="${escHtml(cant)}" onclick="agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant)">+ Pedido</button>
+        </div>
+    `;
+}
+
+function centrarCamaraEnPuntoViewBox(svg, targetVbX, targetVbY, escalaDeseada = 2.15) {
     const wrapper = $('#modal-svg-wrapper');
-    const svg = $('#modal-svg-wrapper svg');
-    if (!wrapper || !svg || !targetElem) return;
+    if (!wrapper || !svg) return;
 
-    const wrapperRect = wrapper.getBoundingClientRect();
-    const elemRect = targetElem.getBoundingClientRect();
+    const W = wrapper.clientWidth || wrapper.getBoundingClientRect().width;
+    const H = wrapper.clientHeight || wrapper.getBoundingClientRect().height;
+    if (!W || !H) return;
 
-    const currElemX = elemRect.left + elemRect.width / 2;
-    const currElemY = elemRect.top + elemRect.height / 2;
-    const wrapperCenterX = wrapperRect.left + wrapperRect.width / 2;
-    const wrapperCenterY = wrapperRect.top + wrapperRect.height / 2;
+    const vb = obtenerViewBoxSvg(svg);
+    // Escala base de preserveAspectRatio="xMidYMid meet" cuando svgScale = 1
+    const fitScale = Math.min(W / vb.width, H / vb.height);
+    const vbCenterX = vb.x + vb.width / 2;
+    const vbCenterY = vb.y + vb.height / 2;
 
-    const dx = (currElemX - wrapperCenterX - svgPanX) / svgScale;
-    const dy = (currElemY - wrapperCenterY - svgPanY) / svgScale;
+    const offsetUnscaledX = (targetVbX - vbCenterX) * fitScale;
+    const offsetUnscaledY = (targetVbY - vbCenterY) * fitScale;
 
-    const targetScale = 1.75;
+    const targetScale = Math.min(Math.max(1.35, escalaDeseada), 5.5);
+    // Pequeño desplazamiento vertical (-18px) para dejar espacio libre a la barra HUD inferior
     svgScale = targetScale;
-    svgPanX = -dx * targetScale;
-    svgPanY = -dy * targetScale;
+    svgPanX = -offsetUnscaledX * targetScale;
+    svgPanY = -offsetUnscaledY * targetScale - 18;
 
-    svg.style.transition = 'transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1)';
+    svg.style.transition = 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)';
     aplicarTransformSvg();
     setTimeout(() => {
         if (svg) svg.style.transition = 'transform 0.05s ease-out';
-    }, 360);
+    }, 340);
+}
+
+function recentrarCalloutActivo() {
+    if (!calloutSeleccionadoActual) return;
+    const pts = mapaHotspotsActual.get(calloutSeleccionadoActual) || [];
+    const svg = $('#modal-svg-wrapper svg');
+    if (!svg || !pts.length) return;
+    const pt = pts[instanciaCalloutIdx] || pts[0];
+    centrarCamaraEnPuntoViewBox(svg, pt.cx, pt.cy, 2.35);
 }
 
 function vincularEventosSvg(svg) {
-    svg.querySelectorAll('text, tspan').forEach(txt => {
-        txt.style.cursor = 'pointer';
-        txt.addEventListener('click', e => {
-            e.stopPropagation();
-            const callout = txt.textContent.trim().replace(/[^0-9A-Za-z]/g, '');
-            if (callout) resaltarDesdeTabla(callout);
+    const wrapper = $('#modal-svg-wrapper');
+    const hoverLayer = _asegurarCapaSvg(svg, 'epc-hover-layer');
+    const tooltip = $('#svg-hover-tooltip');
+    const vb = obtenerViewBoxSvg(svg);
+    const u = Math.max(vb.width, vb.height) / 900;
+
+    // Vincular hover y clic bidireccional sobre TODOS los globos indexados (Cortona2D <a> + <text>)
+    mapaHotspotsActual.forEach((listaPts, cNorm) => {
+        listaPts.forEach(pt => {
+            const nodo = pt.el;
+            nodo.addEventListener('mouseenter', ev => {
+                if (isPanning) return;
+                const pad = 3.2 * u;
+                hoverLayer.innerHTML = `<rect x="${pt.x - pad}" y="${pt.y - pad}" width="${pt.w + pad * 2}" height="${pt.h + pad * 2}" rx="${3 * u}" fill="rgba(59, 130, 246, 0.18)" stroke="#3b82f6" stroke-width="${1.8 * u}" />`;
+                if (tooltip) {
+                    const coincidencias = bomLaminaActual.filter(b => _normCallout(b.callout) === cNorm);
+                    if (coincidencias.length) {
+                        const p0 = coincidencias[0];
+                        const extra = coincidencias.length > 1 ? ` <span style="color:#93c5fd;">(+${coincidencias.length - 1} var.)</span>` : '';
+                        tooltip.innerHTML = `<span class="callout-badge" style="padding:1px 5px; font-size:10px;">#${escHtml(p0.callout)}</span> <strong style="color:var(--amber-400); font-family:var(--font-mono); margin-left:4px;">${escHtml(p0.codigo_parte)}</strong>${extra}<div style="color:#e2e8f0; margin-top:2px;">${escHtml(p0.nombre_parte)}</div>`;
+                    } else {
+                        tooltip.innerHTML = `<span class="callout-badge" style="padding:1px 5px; font-size:10px;">Globo #${escHtml(cNorm)}</span> <span style="margin-left:5px; color:#cbd5e1;">Clic para seleccionar</span>`;
+                    }
+                    tooltip.style.display = 'block';
+                    _posicionarTooltipSvg(ev, wrapper, tooltip);
+                }
+            });
+
+            nodo.addEventListener('mousemove', ev => {
+                if (tooltip && tooltip.style.display === 'block') {
+                    _posicionarTooltipSvg(ev, wrapper, tooltip);
+                }
+            });
+
+            nodo.addEventListener('mouseleave', () => {
+                hoverLayer.innerHTML = '';
+                if (tooltip) tooltip.style.display = 'none';
+            });
+
+            nodo.addEventListener('click', ev => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (_panMoved) return;
+                // Si hay múltiples variantes en BOM con ese globo y ya estaba seleccionado, rotar entre ellas
+                const filasMismo = bomLaminaActual
+                    .map((b, idx) => ({ b, idx }))
+                    .filter(x => _normCallout(x.b.callout) === cNorm);
+                let targetRowIdx = filasMismo.length ? filasMismo[0].idx : -1;
+                if (calloutSeleccionadoActual === cNorm && filasMismo.length > 1) {
+                    const pos = filasMismo.findIndex(x => x.idx === filaBomSeleccionadaIdx);
+                    targetRowIdx = filasMismo[(pos + 1) % filasMismo.length].idx;
+                }
+                const etiqueta = targetRowIdx >= 0 ? bomLaminaActual[targetRowIdx].callout : cNorm;
+                // Al hacer clic directo en el dibujo NO forzamos re-zoom brusco si el usuario ya está mirando esa zona
+                resaltarDesdeTabla(etiqueta, targetRowIdx, svgScale < 1.25);
+            });
         });
     });
 
-    const wrapper = $('#modal-svg-wrapper');
     wrapper.onmousedown = e => {
-        if (e.target.tagName === 'BUTTON') return;
+        if (e.target.closest('.svg-zoom-controls, .svg-selected-hud, button')) return;
         isPanning = true;
+        _panMoved = false;
+        _downClientX = e.clientX;
+        _downClientY = e.clientY;
         startPanX = e.clientX - svgPanX;
         startPanY = e.clientY - svgPanY;
     };
+
     window.onmousemove = e => {
         if (!isPanning) return;
+        if (Math.hypot(e.clientX - _downClientX, e.clientY - _downClientY) > 4) {
+            _panMoved = true;
+        }
         svgPanX = e.clientX - startPanX;
         svgPanY = e.clientY - startPanY;
         aplicarTransformSvg();
     };
-    window.onmouseup = () => { isPanning = false; };
+
+    window.onmouseup = () => {
+        isPanning = false;
+        setTimeout(() => { _panMoved = false; }, 30);
+    };
+
+    wrapper.ondblclick = e => {
+        if (e.target.closest('.svg-zoom-controls, .svg-selected-hud, a, text, tspan')) return;
+        resetZoomSvg(false);
+    };
 
     wrapper.onwheel = e => {
         e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.15 : 0.87;
-        zoomSvg(factor);
+        const factor = e.deltaY < 0 ? 1.18 : 0.85;
+        zoomSvgEnPunto(factor, e.clientX, e.clientY);
     };
 }
 
-function zoomSvg(factor) {
-    svgScale = Math.min(Math.max(0.3, svgScale * factor), 8);
+function _posicionarTooltipSvg(ev, wrapper, tooltip) {
+    const r = wrapper.getBoundingClientRect();
+    const x = Math.min(Math.max(12, ev.clientX - r.left), Math.max(20, r.width - 280));
+    const y = Math.min(Math.max(24, ev.clientY - r.top), Math.max(30, r.height - 70));
+    tooltip.style.left = `${x}px`;
+    tooltip.style.top = `${y}px`;
+}
+
+function zoomSvgEnPunto(factor, clientX, clientY) {
+    const wrapper = $('#modal-svg-wrapper');
+    if (!wrapper) return;
+    const rect = wrapper.getBoundingClientRect();
+    const mx = clientX - (rect.left + rect.width / 2);
+    const my = clientY - (rect.top + rect.height / 2);
+
+    const oldScale = svgScale;
+    const newScale = Math.min(Math.max(0.4, oldScale * factor), 9);
+    const ratio = newScale / oldScale;
+
+    svgPanX = mx - (mx - svgPanX) * ratio;
+    svgPanY = my - (my - svgPanY) * ratio;
+    svgScale = newScale;
     aplicarTransformSvg();
 }
 
-function resetZoomSvg() {
+function zoomSvg(factor) {
+    const wrapper = $('#modal-svg-wrapper');
+    if (!wrapper) return;
+    const rect = wrapper.getBoundingClientRect();
+    zoomSvgEnPunto(factor, rect.left + rect.width / 2, rect.top + rect.height / 2);
+}
+
+function resetZoomSvg(limpiarSeleccion = false) {
     svgScale = 1; svgPanX = 0; svgPanY = 0;
     const svg = $('#modal-svg-wrapper svg');
     if (svg) {
         svg.style.transition = 'transform 0.25s ease-out';
         aplicarTransformSvg();
-        const overlay = svg.querySelector('#epc-radar-layer');
-        if (overlay) overlay.innerHTML = '';
+        if (limpiarSeleccion) {
+            const overlay = svg.querySelector('#epc-radar-layer');
+            if (overlay) overlay.innerHTML = '';
+            calloutSeleccionadoActual = '';
+            filaBomSeleccionadaIdx = -1;
+            ocultarHudYTooltipSvg();
+        }
     }
+    const pctBtn = $('#btn-svg-zoom-pct');
+    if (pctBtn) pctBtn.textContent = '100%';
 }
 
 function aplicarTransformSvg() {
@@ -640,13 +1384,44 @@ function aplicarTransformSvg() {
         svg.style.transform = `translate(${svgPanX}px, ${svgPanY}px) scale(${svgScale})`;
         svg.style.transformOrigin = 'center center';
     }
+    const pctBtn = $('#btn-svg-zoom-pct');
+    if (pctBtn) pctBtn.textContent = `${Math.round(svgScale * 100)}%`;
 }
 
 function cerrarModalC3D() {
     $('#modal-c3d').classList.remove('active');
     const overlay = $('#modal-svg-wrapper #epc-radar-layer');
     if (overlay) overlay.innerHTML = '';
+    ocultarHudYTooltipSvg();
 }
+
+// Atajos de teclado globales cuando el modal C3D está activo (↑/↓ navegar piezas, +/-/0 zoom, Esc cerrar)
+document.addEventListener('keydown', ev => {
+    const modal = document.getElementById('modal-c3d');
+    if (!modal || !modal.classList.contains('active')) return;
+    const tag = (ev.target && ev.target.tagName || '').toUpperCase();
+    if (ev.key === 'Escape') {
+        cerrarModalC3D();
+        return;
+    }
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        navegarFilaBomDelta(1);
+    } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        navegarFilaBomDelta(-1);
+    } else if (ev.key === '+' || ev.key === '=') {
+        ev.preventDefault();
+        zoomSvg(1.2);
+    } else if (ev.key === '-') {
+        ev.preventDefault();
+        zoomSvg(0.84);
+    } else if (ev.key === '0') {
+        ev.preventDefault();
+        resetZoomSvg(false);
+    }
+});
 
 function abrirLightbox(url) {
     if (!url) return;

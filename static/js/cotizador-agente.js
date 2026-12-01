@@ -576,7 +576,7 @@ async function enviarConsultaAgente() {
                                 </div>
                                 <div class="agent-part-actions">
                                     <button class="btn-copy" onclick="mostrarDetalle('${escHtml(p.codigo)}')" title="Ver ficha completa">Ficha</button>
-                                    ${p.tiene_plano && p.subgrupo_codigo ? `<button class="btn-copy" style="color:#93c5fd;" onclick="abrirModalC3DConHojas('${escHtml(p.subgrupo_codigo)}', '${escHtml(p.callout || '')}')" title="Abrir plano vectorial">📐</button>` : ''}
+                                    ${p.tiene_plano && p.subgrupo_codigo ? `<button class="btn-copy" style="color:#93c5fd;" onclick="abrirModalC3DConHojas('${escHtml(p.subgrupo_codigo)}', '${escHtml(p.callout || '')}', '', '${escHtml(p.codigo)}')" title="Abrir plano vectorial y ubicar globo">📐</button>` : ''}
                                     <button class="btn-action-primary" style="padding:4px 8px; font-size:11px;" data-cod="${escHtml(p.codigo)}" data-nom="${escHtml(p.nombre)}" data-cant="${escHtml(p.cantidad || '1')}" onclick="agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant)" title="Agregar a Lista de Pedido">+ Pedido</button>
                                 </div>
                             </div>

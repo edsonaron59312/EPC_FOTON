@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://optegeuofsgchrsqanxz.supabase.co" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/epc.css?v=7">
+    <link rel="stylesheet" href="/static/css/epc.css?v=8">
 </head>
 <body>
 
@@ -205,39 +205,54 @@
         </aside>
     </div>
 
-    <!-- MODAL C3D CON SELECTOR DE HOJAS Y BOM DINÁMICO -->
+    <!-- MODAL C3D CAD INTERACTIVO CON RADAR VECTORIAL, HUD Y BUSCADOR EN PLANO -->
     <div id="modal-c3d">
         <div class="modal-c3d-window">
             <div class="modal-c3d-top">
-                <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; min-width:0;">
                     <span id="modal-c3d-titulo" style="font-weight: 700; color: var(--amber-400);">Plano de Despiece</span>
+                    <span id="modal-c3d-stats-pill" class="c3d-stats-pill" style="display:none;">0 globos activos</span>
                     <div class="sheet-selector-wrap" id="modal-sheet-wrap" style="display:none;">
                         <span>Lámina:</span>
-                        <button class="btn-copy" onclick="navegarHojaDelta(-1)" title="Lámina anterior (←)">◀</button>
+                        <button class="btn-copy" onclick="navegarHojaDelta(-1)" title="Lámina anterior">◀</button>
                         <select id="modal-sheet-select" class="sheet-select" onchange="cambiarHojaC3D(this.value)"></select>
-                        <button class="btn-copy" onclick="navegarHojaDelta(1)" title="Lámina siguiente (→)">▶</button>
+                        <button class="btn-copy" onclick="navegarHojaDelta(1)" title="Lámina siguiente">▶</button>
                     </div>
                 </div>
-                <button class="btn-copy" onclick="cerrarModalC3D()" title="Cerrar visor (Esc)">✕ Cerrar</button>
+                <div style="display:flex; align-items:center; gap:10px; flex-shrink:0;">
+                    <span class="c3d-kbd-hint">↑↓ Navegar piezas · Rueda Zoom · Clic en globo</span>
+                    <button class="btn-copy" onclick="cerrarModalC3D()" title="Cerrar visor (Esc)">✕ Cerrar</button>
+                </div>
             </div>
             <div class="modal-c3d-body">
                 <div class="modal-svg-pane" id="modal-svg-wrapper">
+                    <div id="svg-hover-tooltip" class="svg-hover-tooltip" style="display:none;"></div>
+
+                    <div id="svg-selected-hud" class="svg-selected-hud" style="display:none;"></div>
+
                     <div class="svg-zoom-controls">
-                        <button onclick="zoomSvg(1.2)" title="Acercar">+</button>
-                        <button onclick="zoomSvg(0.8)" title="Alejar">−</button>
-                        <button onclick="resetZoomSvg()" title="Restablecer vista">100%</button>
+                        <button onclick="zoomSvg(1.25)" title="Acercar (+)">+</button>
+                        <button onclick="zoomSvg(0.8)" title="Alejar (−)">−</button>
+                        <button id="btn-svg-zoom-pct" onclick="resetZoomSvg()" title="Restablecer vista completa (0)">100%</button>
+                        <button id="btn-svg-recentrar" onclick="recentrarCalloutActivo()" title="Re-enfocar globo seleccionado" style="display:none; color:var(--amber-400);">🎯</button>
                     </div>
                 </div>
                 <div class="modal-bom-pane">
-                    <div style="padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); font-weight: 600; font-size: 11px; color: var(--text-muted); text-transform: uppercase;">
-                        Lista de Piezas de la Lámina (clic para iluminar globo)
+                    <div class="modal-bom-search-bar">
+                        <div style="position:relative; display:flex; align-items:center;">
+                            <input type="text" id="modal-bom-search" class="input-glass" style="padding:6px 28px 6px 10px; font-size:11.5px;" placeholder="🔍 Buscar # globo, código OEM o pieza en el plano..." oninput="filtrarBomEnPlano(this.value)" onkeydown="manejarTeclasBuscadorPlano(event)">
+                            <button id="modal-bom-search-clear" onclick="filtrarBomEnPlano('', true)" style="display:none; position:absolute; right:6px; background:none; border:none; color:var(--text-muted); cursor:pointer; font-size:13px;" title="Limpiar filtro">✕</button>
+                        </div>
+                        <div id="modal-bom-filter-status" style="font-size:10.5px; color:var(--text-muted); margin-top:5px; display:flex; justify-content:space-between; align-items:center;">
+                            <span>Clic en cualquier fila o número del dibujo para ubicar</span>
+                        </div>
                     </div>
                     <div style="flex: 1; overflow-y: auto;" id="modal-bom-container">
                         <table class="table-enterprise">
                             <thead>
                                 <tr>
-                                    <th style="width: 15%;"># Globo</th>
-                                    <th style="width: 36%;">Código OEM</th>
+                                    <th style="width: 16%;"># Globo</th>
+                                    <th style="width: 35%;">Código OEM</th>
                                     <th style="width: 37%;">Descripción</th>
                                     <th style="width: 12%;">Cant.</th>
                                 </tr>
@@ -304,9 +319,9 @@
 
     <div id="toast-container"></div>
 
-    <script src="/static/js/core.js?v=7"></script>
-    <script src="/static/js/flota-arbol.js?v=7"></script>
-    <script src="/static/js/detalle-visor.js?v=7"></script>
-    <script src="/static/js/cotizador-agente.js?v=7"></script>
+    <script src="/static/js/core.js?v=8"></script>
+    <script src="/static/js/flota-arbol.js?v=8"></script>
+    <script src="/static/js/detalle-visor.js?v=8"></script>
+    <script src="/static/js/cotizador-agente.js?v=8"></script>
 </body>
 </html>

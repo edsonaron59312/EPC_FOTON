@@ -25,11 +25,21 @@ function sanitizarSvgTexto(svgText) {
         const svg = doc.documentElement;
         svg.querySelectorAll('script, foreignObject, iframe, object, embed').forEach(n => n.remove());
         svg.querySelectorAll('*').forEach(n => {
+            const tagLocal = (n.localName || n.tagName || '').toLowerCase();
             [...n.attributes].forEach(a => {
                 const name = a.name.toLowerCase();
-                if (name.startsWith('on')) n.removeAttribute(a.name);
-                else if ((name === 'href' || name === 'xlink:href') && /^\s*javascript:/i.test(a.value)) {
+                const localAttr = (a.localName || name).toLowerCase();
+                if (name.startsWith('on')) {
                     n.removeAttribute(a.name);
+                } else if (name === 'href' || name === 'xlink:href') {
+                    // Preservar vm2d:name -> data-vm2d-callout en enlaces <a> de Cortona2D y quitar salto '#'
+                    if (tagLocal === 'a') {
+                        n.removeAttribute(a.name);
+                    } else if (/^\s*javascript:/i.test(a.value)) {
+                        n.removeAttribute(a.name);
+                    }
+                } else if ((localAttr === 'name' || name === 'name' || name.endsWith(':name')) && tagLocal === 'a' && a.value) {
+                    n.setAttribute('data-vm2d-callout', a.value.trim());
                 }
             });
         });

@@ -723,4 +723,84 @@ header.enterprise-header {
     #col-vins, #col-central, #col-detalle { width: 100% !important; min-height: 45vh; border: none; border-bottom: 1px solid var(--border-subtle); }
     .modal-c3d-body { flex-direction: column; }
     .modal-bom-pane { min-width: 0; border-left: none; border-top: 1px solid var(--border-subtle); }
+    .c3d-kbd-hint { display: none; }
+}
+
+/* ============================================================================
+   VISOR CAD INTERACTIVO DE PLANOS C3D (RADAR EXACTO, HUD FLOTANTE Y BUSCADOR)
+   ============================================================================ */
+.c3d-stats-pill {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #6ee7b7;
+    background: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.c3d-kbd-hint {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    padding: 3px 8px;
+    border-radius: 4px;
+}
+
+.modal-bom-search-bar {
+    padding: 10px 12px 8px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+}
+
+.callout-badge.unmapped {
+    background: rgba(148, 163, 184, 0.2);
+    color: #cbd5e1;
+    border: 1px dashed rgba(148, 163, 184, 0.45);
+}
+
+.table-enterprise tr.secondary-bom-match td {
+    background: rgba(245, 158, 11, 0.08);
+}
+
+.svg-hover-tooltip {
+    position: absolute;
+    pointer-events: none;
+    z-index: 35;
+    background: rgba(10, 14, 23, 0.95);
+    color: #f8fafc;
+    border: 1px solid var(--amber-500);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    max-width: 320px;
+    backdrop-filter: blur(6px);
+    transform: translate(14px, -18px);
+}
+
+.svg-selected-hud {
+    position: absolute;
+    bottom: 16px;
+    right: 16px;
+    left: 200px;
+    z-index: 30;
+    background: rgba(13, 17, 28, 0.94);
+    color: #f8fafc;
+    border: 1px solid rgba(245, 158, 11, 0.65);
+    border-left: 4px solid var(--amber-500);
+    border-radius: 8px;
+    padding: 9px 13px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    backdrop-filter: blur(8px);
+}
+
+@media (max-width: 1180px) {
+    .svg-selected-hud { left: 16px; bottom: 56px; flex-wrap: wrap; }
 }
