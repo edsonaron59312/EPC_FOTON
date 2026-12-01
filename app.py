@@ -133,9 +133,52 @@ def get_db(readonly: bool = False):
         pg_pool.putconn(conn)
 
 
+_RUTAS_CACHE_CATALOGO = (
+    "/api/vins",
+    "/api/tree/",
+    "/api/vehiculo/",
+    "/api/parte/",
+    "/api/bom/",
+    "/api/hojas/",
+    "/api/filtros",
+    "/api/maestro/filtros",
+    "/api/agente/modelos-bj",
+)
+_RUTAS_CACHE_BUSQUEDA = (
+    "/api/buscar",
+    "/api/maestro/buscar",
+)
+
+
 @app.after_request
-def comprimir_respuesta_http(response):
-    """Comprime automáticamente JSON, HTML, CSS, JS y SVG (>1 KB) con GZIP (~10x menos tráfico)."""
+def optimizar_y_cachear_respuesta_http(response):
+    """Aplica cabeceras de Caché Edge CDN (Vercel s-maxage + stale-while-revalidate) y compresión GZIP."""
+    ruta = request.path or ""
+
+    # 1) Políticas de Caché Edge CDN para peticiones de lectura exitosas
+    if request.method in ("GET", "HEAD"):
+        if ruta == "/healthz":
+            response.headers["Cache-Control"] = "no-store"
+        elif response.status_code == 200 and ruta.startswith("/static/"):
+            if request.args.get("v"):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                response.headers["Cache-Control"] = "public, max-age=86400, s-maxage=604800"
+        elif response.status_code == 200 and "Cache-Control" not in response.headers:
+            if ruta == "/":
+                response.headers["Cache-Control"] = "public, max-age=60, s-maxage=600, stale-while-revalidate=86400"
+            elif ruta.startswith(_RUTAS_CACHE_CATALOGO):
+                response.headers["Cache-Control"] = "public, max-age=300, s-maxage=86400, stale-while-revalidate=604800"
+            elif ruta.startswith(_RUTAS_CACHE_BUSQUEDA):
+                response.headers["Cache-Control"] = "public, max-age=120, s-maxage=3600, stale-while-revalidate=86400"
+            elif ruta.startswith(("/c3d/", "/diagramas/")):
+                response.headers["Cache-Control"] = "public, max-age=604800, s-maxage=2592000, stale-while-revalidate=2592000"
+        elif response.status_code in (301, 302) and ruta.startswith(("/fotos/", "/diagramas/")):
+            response.headers.setdefault("Cache-Control", "public, max-age=86400, s-maxage=604800")
+    else:
+        response.headers.setdefault("Cache-Control", "no-store")
+
+    # 2) Compresión GZIP automática (>1 KB)
     if (
         response.status_code < 200
         or response.status_code >= 300
@@ -728,11 +771,35 @@ def construir_buscador(cur):
         );
     """)
 
+    # Mapa temporal de ramas crudas -> nombre canónico en español
+    cur.execute("""
+        CREATE TEMP TABLE IF NOT EXISTS _tmp_ramas_canon (
+            raw_rama TEXT PRIMARY KEY,
+            canon_rama TEXT NOT NULL
+        ) ON COMMIT DROP;
+        TRUNCATE _tmp_ramas_canon;
+    """)
+    ramas_crudas = set()
+    cur.execute("SELECT DISTINCT COALESCE(rama, '') AS r FROM catalogo_partes")
+    ramas_crudas |= {row['r'] for row in cur.fetchall()}
+    if tabla_existe(cur, "c3d_paquetes"):
+        cur.execute("SELECT DISTINCT COALESCE(rama, '') AS r FROM c3d_paquetes")
+        ramas_crudas |= {row['r'] for row in cur.fetchall()}
+
+    from psycopg2.extras import execute_values
+    pares_rama = [(r, canonizar_rama(r)[0] if r.strip() else '') for r in ramas_crudas]
+    if pares_rama:
+        execute_values(
+            cur,
+            "INSERT INTO _tmp_ramas_canon (raw_rama, canon_rama) VALUES %s ON CONFLICT (raw_rama) DO NOTHING",
+            pares_rama,
+        )
+
     cur.execute("""
         TRUNCATE buscador_modelos;
         INSERT INTO buscador_modelos (codigo_vehiculo, comercial, modelo_bj, division, n_vins_real, n_total)
         SELECT v.codigo_vehiculo,
-               MAX(COALESCE(NULLIF(v.modelo_comercial, ''), NULLIF(v.marca, ''), 'Sin nombre comercial')),
+               MAX(COALESCE(NULLIF(m.sub_marca, ''), NULLIF(v.modelo_comercial, ''), NULLIF(v.marca, ''), 'Sin nombre comercial')),
                MAX(COALESCE(m.modelo_bj, '')),
                MAX(COALESCE(m.division, '')),
                COUNT(DISTINCT v.vin) FILTER (WHERE LENGTH(v.vin) = 17),
@@ -745,60 +812,217 @@ def construir_buscador(cur):
 
     cur.execute("""
         TRUNCATE buscador_partes;
-        INSERT INTO buscador_partes (codigo, norm, nombre, tipo, rama)
-        SELECT codigo_parte,
-               UPPER(REGEXP_REPLACE(codigo_parte, '[^A-Za-z0-9]', '', 'g')),
-               COALESCE(MIN(NULLIF(nombre_parte, '')), codigo_parte),
-               'pieza',
-               MIN(rama)
-        FROM catalogo_partes
-        WHERE codigo_parte IS NOT NULL AND codigo_parte <> ''
-        GROUP BY codigo_parte;
 
+        -- 1) Piezas directas de catalogo_partes
         INSERT INTO buscador_partes (codigo, norm, nombre, tipo, rama)
-        SELECT codigo_subgrupo,
-               UPPER(REGEXP_REPLACE(codigo_subgrupo, '[^A-Za-z0-9]', '', 'g')),
-               MIN(subgrupo),
+        SELECT cp.codigo_parte,
+               UPPER(REGEXP_REPLACE(cp.codigo_parte, '[^A-Za-z0-9]', '', 'g')),
+               COALESCE(MIN(NULLIF(TRIM(cp.nombre_parte), '')), cp.codigo_parte),
+               'pieza',
+               COALESCE(MIN(NULLIF(rc.canon_rama, '')), '')
+        FROM catalogo_partes cp
+        LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = COALESCE(cp.rama, '')
+        WHERE cp.codigo_parte IS NOT NULL AND cp.codigo_parte <> ''
+        GROUP BY cp.codigo_parte;
+
+        -- 2) Subgrupos de catalogo_partes (columna codigo_subgrupo o sufijo (CODIGO) en subgrupo)
+        WITH sub_extra AS (
+            SELECT COALESCE(
+                       NULLIF(TRIM(cp.codigo_subgrupo), ''),
+                       (REGEXP_MATCH(SPLIT_PART(COALESCE(cp.subgrupo, ''), '<', 1), '\\(([A-Za-z0-9][A-Za-z0-9._\\-]{4,})\\)\\s*$'))[1]
+                   ) AS cod_sub,
+                   TRIM(REGEXP_REPLACE(SPLIT_PART(COALESCE(cp.subgrupo, ''), '<', 1), '\\s*\\([A-Za-z0-9._\\-]{4,}\\)\\s*$', '')) AS nom_sub,
+                   COALESCE(rc.canon_rama, '') AS canon_rama
+            FROM catalogo_partes cp
+            LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = COALESCE(cp.rama, '')
+        )
+        INSERT INTO buscador_partes (codigo, norm, nombre, tipo, rama)
+        SELECT cod_sub,
+               UPPER(REGEXP_REPLACE(cod_sub, '[^A-Za-z0-9]', '', 'g')),
+               COALESCE(MIN(NULLIF(nom_sub, '')), cod_sub),
                'subgrupo',
-               MIN(rama)
-        FROM catalogo_partes
-        WHERE codigo_subgrupo IS NOT NULL AND codigo_subgrupo <> ''
-        GROUP BY codigo_subgrupo
+               COALESCE(MIN(NULLIF(canon_rama, '')), '')
+        FROM sub_extra
+        WHERE cod_sub IS NOT NULL AND cod_sub <> '' AND cod_sub ~ '[0-9]'
+        GROUP BY cod_sub
         ON CONFLICT (codigo) DO NOTHING;
 
-        UPDATE buscador_partes SET tiene_foto = 1
-        WHERE codigo IN (SELECT DISTINCT codigo_parte FROM fotos_partes_galeria);
+        -- 3) Contenedores / ensambles intermedios en sub_subgrupo (ej. Auxiliary water tank assembly(C5130410101A0))
+        WITH niveles AS (
+            SELECT SPLIT_PART(TRIM(niv), '<', 1) AS base_niv,
+                   COALESCE(rc.canon_rama, '') AS canon_rama
+            FROM (
+                SELECT DISTINCT sub_subgrupo, COALESCE(rama, '') AS rama
+                FROM catalogo_partes
+                WHERE sub_subgrupo IS NOT NULL AND sub_subgrupo <> '' AND POSITION('(' IN sub_subgrupo) > 0
+            ) s
+            LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = s.rama,
+            LATERAL regexp_split_to_table(s.sub_subgrupo, '\\s*>\\s*') AS niv
+        ),
+        contenedores AS (
+            SELECT (REGEXP_MATCH(base_niv, '\\(([A-Za-z0-9][A-Za-z0-9._\\-]{4,})\\)\\s*$'))[1] AS cod_cont,
+                   TRIM(REGEXP_REPLACE(base_niv, '\\s*\\([A-Za-z0-9._\\-]{4,}\\)\\s*$', '')) AS nom_cont,
+                   canon_rama
+            FROM niveles
+            WHERE base_niv ~ '\\([A-Za-z0-9][A-Za-z0-9._\\-]{4,}\\)\\s*$'
+        )
+        INSERT INTO buscador_partes (codigo, norm, nombre, tipo, rama)
+        SELECT cod_cont,
+               UPPER(REGEXP_REPLACE(cod_cont, '[^A-Za-z0-9]', '', 'g')),
+               COALESCE(MIN(NULLIF(nom_cont, '')), cod_cont),
+               'contenedor',
+               COALESCE(MIN(NULLIF(canon_rama, '')), '')
+        FROM contenedores
+        WHERE cod_cont IS NOT NULL AND cod_cont <> '' AND cod_cont ~ '[0-9]'
+        GROUP BY cod_cont
+        ON CONFLICT (codigo) DO NOTHING;
     """)
+
+    # 4) Piezas de despiece vectorial c3d_bom (47k+ ítems, incluyendo los que solo viven en planos C3D)
+    if tabla_existe(cur, "c3d_bom") and tabla_existe(cur, "c3d_paquetes"):
+        cur.execute("""
+            INSERT INTO buscador_partes (codigo, norm, nombre, tipo, rama)
+            SELECT b.codigo_parte,
+                   UPPER(REGEXP_REPLACE(b.codigo_parte, '[^A-Za-z0-9]', '', 'g')),
+                   COALESCE(
+                       MIN(NULLIF(TRIM(b.nombre_en), '')),
+                       MIN(NULLIF(TRIM(REGEXP_REPLACE(COALESCE(b.nombre_zh, ''), '^.*/', '')), '')),
+                       b.codigo_parte
+                   ),
+                   'pieza',
+                   COALESCE(MIN(NULLIF(rc.canon_rama, '')), '')
+            FROM c3d_bom b
+            JOIN c3d_paquetes p ON p.codigo_vehiculo = b.codigo_vehiculo AND p.carpeta = b.carpeta
+            LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = COALESCE(p.rama, '')
+            WHERE b.codigo_parte IS NOT NULL AND b.codigo_parte <> ''
+            GROUP BY b.codigo_parte
+            ON CONFLICT (codigo) DO UPDATE
+            SET nombre = EXCLUDED.nombre
+            WHERE (buscador_partes.nombre IS NULL OR buscador_partes.nombre = buscador_partes.codigo)
+              AND EXCLUDED.nombre <> EXCLUDED.codigo;
+        """)
+
+    if tabla_existe(cur, "fotos_partes_galeria"):
+        cur.execute("""
+            UPDATE buscador_partes SET tiene_foto = 1
+            WHERE codigo IN (SELECT DISTINCT codigo_parte FROM fotos_partes_galeria WHERE codigo_parte <> '');
+        """)
 
     cur.execute("""
         TRUNCATE buscador_pm;
+
+        -- 1) Relación pieza <-> modelo desde catalogo_partes
         INSERT INTO buscador_pm (codigo, codigo_vehiculo, rama)
-        SELECT DISTINCT codigo_parte, codigo_vehiculo, COALESCE(rama, '')
-        FROM catalogo_partes
-        WHERE codigo_parte IS NOT NULL AND codigo_parte <> '' AND codigo_vehiculo <> ''
+        SELECT DISTINCT cp.codigo_parte, cp.codigo_vehiculo, COALESCE(rc.canon_rama, '')
+        FROM catalogo_partes cp
+        LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = COALESCE(cp.rama, '')
+        WHERE cp.codigo_parte IS NOT NULL AND cp.codigo_parte <> ''
+          AND cp.codigo_vehiculo IS NOT NULL AND cp.codigo_vehiculo <> ''
         ON CONFLICT DO NOTHING;
 
+        -- 2) Relación subgrupo <-> modelo desde catalogo_partes
         INSERT INTO buscador_pm (codigo, codigo_vehiculo, rama)
-        SELECT DISTINCT codigo_subgrupo, codigo_vehiculo, COALESCE(rama, '')
-        FROM catalogo_partes
-        WHERE codigo_subgrupo IS NOT NULL AND codigo_subgrupo <> '' AND codigo_vehiculo <> ''
+        SELECT DISTINCT
+               COALESCE(
+                   NULLIF(TRIM(cp.codigo_subgrupo), ''),
+                   (REGEXP_MATCH(SPLIT_PART(COALESCE(cp.subgrupo, ''), '<', 1), '\\(([A-Za-z0-9][A-Za-z0-9._\\-]{4,})\\)\\s*$'))[1]
+               ) AS cod_sub,
+               cp.codigo_vehiculo,
+               COALESCE(rc.canon_rama, '')
+        FROM catalogo_partes cp
+        LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = COALESCE(cp.rama, '')
+        WHERE cp.codigo_vehiculo IS NOT NULL AND cp.codigo_vehiculo <> ''
+          AND COALESCE(
+                  NULLIF(TRIM(cp.codigo_subgrupo), ''),
+                  (REGEXP_MATCH(SPLIT_PART(COALESCE(cp.subgrupo, ''), '<', 1), '\\(([A-Za-z0-9][A-Za-z0-9._\\-]{4,})\\)\\s*$'))[1]
+              ) ~ '[0-9]'
         ON CONFLICT DO NOTHING;
 
-        UPDATE buscador_pm pm
-        SET diag = 1
-        FROM c3d_paquetes p
-        JOIN c3d_hojas h ON h.codigo_vehiculo = p.codigo_vehiculo AND h.carpeta = p.carpeta
-        WHERE pm.codigo_vehiculo = p.codigo_vehiculo
-          AND pm.codigo = p.part_id
-          AND h.ruta_svg <> '';
+        -- 3) Relación contenedor sub_subgrupo <-> modelo
+        WITH niveles_pm AS (
+            SELECT s.codigo_vehiculo,
+                   COALESCE(rc.canon_rama, '') AS canon_rama,
+                   SPLIT_PART(TRIM(niv), '<', 1) AS base_niv
+            FROM (
+                SELECT DISTINCT codigo_vehiculo, COALESCE(rama, '') AS rama, sub_subgrupo
+                FROM catalogo_partes
+                WHERE codigo_vehiculo IS NOT NULL AND codigo_vehiculo <> ''
+                  AND sub_subgrupo IS NOT NULL AND sub_subgrupo <> '' AND POSITION('(' IN sub_subgrupo) > 0
+            ) s
+            LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = s.rama,
+            LATERAL regexp_split_to_table(s.sub_subgrupo, '\\s*>\\s*') AS niv
+        )
+        INSERT INTO buscador_pm (codigo, codigo_vehiculo, rama)
+        SELECT DISTINCT
+               (REGEXP_MATCH(base_niv, '\\(([A-Za-z0-9][A-Za-z0-9._\\-]{4,})\\)\\s*$'))[1] AS cod_cont,
+               codigo_vehiculo,
+               canon_rama
+        FROM niveles_pm
+        WHERE base_niv ~ '\\([A-Za-z0-9][A-Za-z0-9._\\-]{4,}\\)\\s*$'
+          AND (REGEXP_MATCH(base_niv, '\\(([A-Za-z0-9][A-Za-z0-9._\\-]{4,})\\)\\s*$'))[1] ~ '[0-9]'
+        ON CONFLICT DO NOTHING;
     """)
+
+    # 4) Relación c3d_bom y c3d_paquetes <-> modelo + marcado de disponibilidad de plano SVG (diag = 1)
+    if tabla_existe(cur, "c3d_paquetes"):
+        if tabla_existe(cur, "c3d_bom"):
+            cur.execute("""
+                INSERT INTO buscador_pm (codigo, codigo_vehiculo, rama)
+                SELECT DISTINCT b.codigo_parte, b.codigo_vehiculo, COALESCE(rc.canon_rama, '')
+                FROM c3d_bom b
+                JOIN c3d_paquetes p ON p.codigo_vehiculo = b.codigo_vehiculo AND p.carpeta = b.carpeta
+                LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = COALESCE(p.rama, '')
+                WHERE b.codigo_parte IS NOT NULL AND b.codigo_parte <> ''
+                  AND b.codigo_vehiculo IS NOT NULL AND b.codigo_vehiculo <> ''
+                ON CONFLICT DO NOTHING;
+            """)
+        cur.execute("""
+            INSERT INTO buscador_pm (codigo, codigo_vehiculo, rama)
+            SELECT DISTINCT p.part_id, p.codigo_vehiculo, COALESCE(rc.canon_rama, '')
+            FROM c3d_paquetes p
+            LEFT JOIN _tmp_ramas_canon rc ON rc.raw_rama = COALESCE(p.rama, '')
+            WHERE p.part_id IS NOT NULL AND p.part_id <> ''
+              AND p.codigo_vehiculo IS NOT NULL AND p.codigo_vehiculo <> ''
+            ON CONFLICT DO NOTHING;
+        """)
+        if tabla_existe(cur, "c3d_hojas"):
+            cur.execute("""
+                WITH paq_svg AS (
+                    SELECT DISTINCT p.codigo_vehiculo, p.carpeta, p.part_id
+                    FROM c3d_paquetes p
+                    JOIN c3d_hojas h ON h.codigo_vehiculo = p.codigo_vehiculo AND h.carpeta = p.carpeta
+                    WHERE h.ruta_svg <> ''
+                ),
+                cods_con_svg AS (
+                    SELECT codigo_vehiculo, part_id AS codigo FROM paq_svg WHERE part_id <> ''
+                    UNION
+                    SELECT b.codigo_vehiculo, b.codigo_parte AS codigo
+                    FROM c3d_bom b
+                    JOIN paq_svg ps ON ps.codigo_vehiculo = b.codigo_vehiculo AND ps.carpeta = b.carpeta
+                    WHERE b.codigo_parte <> ''
+                    UNION
+                    SELECT cp.codigo_vehiculo, cp.codigo_parte AS codigo
+                    FROM catalogo_partes cp
+                    JOIN paq_svg ps ON ps.codigo_vehiculo = cp.codigo_vehiculo AND ps.part_id = cp.codigo_subgrupo
+                    WHERE cp.codigo_parte <> '' AND cp.codigo_subgrupo <> ''
+                )
+                UPDATE buscador_pm pm
+                SET diag = 1
+                FROM cods_con_svg cs
+                WHERE pm.codigo_vehiculo = cs.codigo_vehiculo
+                  AND pm.codigo = cs.codigo;
+            """)
 
     cur.execute("""
         CREATE INDEX IF NOT EXISTS idx_bp_norm_prefix ON buscador_partes(norm text_pattern_ops);
+        CREATE INDEX IF NOT EXISTS idx_bp_norm_trgm ON buscador_partes USING gin (norm gin_trgm_ops);
         CREATE INDEX IF NOT EXISTS idx_bp_nombre_trgm ON buscador_partes USING gin (nombre gin_trgm_ops);
         CREATE INDEX IF NOT EXISTS idx_pm_modelo ON buscador_pm(codigo_vehiculo, codigo);
         CREATE INDEX IF NOT EXISTS idx_pm_rama ON buscador_pm(rama, codigo);
         CREATE INDEX IF NOT EXISTS idx_bm_comercial ON buscador_modelos(comercial);
+        ANALYZE buscador_modelos;
+        ANALYZE buscador_partes;
+        ANALYZE buscador_pm;
     """)
 
 
@@ -1167,6 +1391,20 @@ def api_parte(codigo):
             rc = cur.fetchone()
             vins_count = int(rc['total_vins'] or 0)
             modelos_count = int(rc['total_modelos'] or 0)
+
+        if modelos_count == 0 and cv_activo:
+            if tabla_existe(cur, "buscador_modelos"):
+                cur.execute("""
+                    SELECT COALESCE(NULLIF(n_vins_real, 0), NULLIF(n_total, 0), 1) AS total_vins
+                    FROM buscador_modelos WHERE codigo_vehiculo = %s LIMIT 1
+                """, (cv_activo,))
+                rbm = cur.fetchone()
+                if rbm:
+                    modelos_count = 1
+                    vins_count = int(rbm['total_vins'] or 1)
+            if modelos_count == 0:
+                modelos_count = 1
+                vins_count = max(vins_count, 1)
 
         truncadas = vins_count > 5
         imagen_urls = urls_fotos(cur, codigo)
@@ -1718,7 +1956,7 @@ def serve_diagrama(subpath):
 def serve_c3d(subpath):
     mimetype = "image/svg+xml" if subpath.lower().endswith(".svg") else "application/xml"
     if subpath in _CACHE_SVG_BYTES:
-        return Response(_CACHE_SVG_BYTES[subpath], mimetype=mimetype, headers={"Cache-Control": "public, max-age=604800"})
+        return Response(_CACHE_SVG_BYTES[subpath], mimetype=mimetype, headers={"Cache-Control": "public, max-age=604800, s-maxage=2592000, stale-while-revalidate=2592000"})
 
     target = _resolver_archivo_seguro(C3D_DIR, subpath)
     if target:
@@ -1736,7 +1974,7 @@ def serve_c3d(subpath):
                     if len(_CACHE_SVG_BYTES) > 60:
                         _CACHE_SVG_BYTES.clear()
                     _CACHE_SVG_BYTES[subpath] = contenido
-                    return Response(contenido, mimetype=mimetype, headers={"Cache-Control": "public, max-age=604800"})
+                    return Response(contenido, mimetype=mimetype, headers={"Cache-Control": "public, max-age=604800, s-maxage=2592000, stale-while-revalidate=2592000"})
             except Exception:
                 pass
 
@@ -1747,7 +1985,7 @@ def serve_c3d(subpath):
             contenido = obj["Body"].read()
             if obj.get("ContentEncoding") == "gzip" or contenido[:2] == b"\x1f\x8b":
                 contenido = gzip.decompress(contenido)
-            return Response(contenido, mimetype=mimetype, headers={"Cache-Control": "public, max-age=604800"})
+            return Response(contenido, mimetype=mimetype, headers={"Cache-Control": "public, max-age=604800, s-maxage=2592000, stale-while-revalidate=2592000"})
         except Exception as e:
             return jsonify({"error": f"Plano C3D no encontrado en Object Storage: {e}", "ruta": subpath}), 404
     return jsonify({"error": "Plano C3D no encontrado", "ruta": subpath}), 404
@@ -1836,7 +2074,7 @@ def healthz():
 
 @app.before_request
 def _hook_precalentar():
-    if _precalentado_ok or request.path.startswith('/static/') or request.path == '/healthz':
+    if _precalentado_ok or request.path.startswith('/static/') or request.path in ('/', '/healthz', '/favicon.ico'):
         return
     with _precalentado_lock:
         if not _precalentado_ok:
