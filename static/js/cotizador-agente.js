@@ -295,15 +295,14 @@ let _imagenesPendientesAgente = []; // [{ id, dataUrl, mime_type, data_base64, n
 
 function abrirEscanerFotoIA() {
     const p = document.getElementById('agente-panel');
-    const launcher = document.getElementById('agente-launcher');
     if (p && !p.classList.contains('open')) {
         p.classList.add('open');
         p.classList.remove('minimized');
-        if (launcher) launcher.style.display = 'flex';
         actualizarContextoAgenteUI();
     } else if (p && p.classList.contains('minimized')) {
         minimizarAgente(false);
     }
+    _sincronizarVisibilidadLauncherAgente();
     dispararSelectorImagenAgente();
 }
 
@@ -366,15 +365,14 @@ async function manejarArchivosImagenAgente(fileList) {
     if (!archivos.length) return;
 
     const p = document.getElementById('agente-panel');
-    const launcher = document.getElementById('agente-launcher');
     if (p && !p.classList.contains('open')) {
         p.classList.add('open');
         p.classList.remove('minimized');
-        if (launcher) launcher.style.display = 'flex';
         actualizarContextoAgenteUI();
     } else if (p && p.classList.contains('minimized')) {
         minimizarAgente(false);
     }
+    _sincronizarVisibilidadLauncherAgente();
 
     for (const f of archivos) {
         if (_imagenesPendientesAgente.length >= 3) {
@@ -446,13 +444,39 @@ function actualizarContextoAgenteUI() {
     }
 }
 
-function toggleAgente() {
+function _sincronizarVisibilidadLauncherAgente() {
     const p = document.getElementById('agente-panel');
     const launcher = document.getElementById('agente-launcher');
+    if (!p) return;
+    const abierto = p.classList.contains('open');
+    const minimizado = p.classList.contains('minimized');
+    document.body.classList.toggle('ai-panel-open', abierto && !minimizado);
+    // Cuando la ventana del agente está abierta (o minimizada), ocultar la píldora inferior para cero solapamiento
+    if (launcher) launcher.style.display = abierto ? 'none' : 'flex';
+}
+
+function toggleDockAgente(forzarDock) {
+    const p = document.getElementById('agente-panel');
+    const btnDock = document.getElementById('agente-btn-dock');
+    const btnExp = document.getElementById('agente-btn-exp');
+    const nuevoEstado = typeof forzarDock === 'boolean' ? forzarDock : !document.body.classList.contains('ai-docked');
+    document.body.classList.toggle('ai-docked', nuevoEstado);
+    localStorage.setItem('foton_ai_dock', nuevoEstado ? '1' : '0');
+    if (nuevoEstado && p) p.classList.remove('expanded', 'minimized');
+    if (btnDock) {
+        btnDock.style.color = nuevoEstado ? 'var(--amber-400)' : '';
+        btnDock.style.borderColor = nuevoEstado ? 'var(--amber-500)' : '';
+        btnDock.title = nuevoEstado ? 'Desacoplar a ventana flotante' : 'Acoplar como columna lateral fija';
+    }
+    if (btnExp) btnExp.style.display = nuevoEstado ? 'none' : 'inline-block';
+    _sincronizarVisibilidadLauncherAgente();
+}
+
+function toggleAgente() {
+    const p = document.getElementById('agente-panel');
     const abierto = p.classList.contains('open');
     if (abierto) {
         p.classList.remove('open', 'minimized');
-        if (launcher) launcher.style.display = 'flex';
     } else {
         p.classList.add('open');
         p.classList.remove('minimized');
@@ -464,22 +488,24 @@ function toggleAgente() {
             if (inp) inp.focus();
         }, 80);
     }
+    _sincronizarVisibilidadLauncherAgente();
 }
 
 function minimizarAgente(forzarEstado) {
     const p = document.getElementById('agente-panel');
-    const launcher = document.getElementById('agente-launcher');
     const btnMin = document.getElementById('agente-btn-min');
     const minAhora = typeof forzarEstado === 'boolean' ? forzarEstado : !p.classList.contains('minimized');
+    if (minAhora && document.body.classList.contains('ai-docked')) {
+        toggleDockAgente(false);
+    }
     p.classList.toggle('minimized', minAhora);
     if (minAhora) {
         p.classList.remove('expanded');
-        if (launcher) launcher.style.display = 'none';
         if (btnMin) btnMin.textContent = '▲';
     } else {
-        if (launcher) launcher.style.display = 'flex';
         if (btnMin) btnMin.textContent = '−';
     }
+    _sincronizarVisibilidadLauncherAgente();
     actualizarContextoAgenteUI();
 }
 
@@ -807,6 +833,8 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
         cerrarModalC3D();
         cerrarLightbox();
+        if (typeof cerrarModalCompatibilidad === 'function') cerrarModalCompatibilidad();
+        if (typeof cerrarOmnibarDropdown === 'function') cerrarOmnibarDropdown();
         const mCot = document.getElementById('modal-cotizacion');
         if (mCot && mCot.style.display === 'flex') mCot.style.display = 'none';
         return;
@@ -822,11 +850,33 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('DOMContentLoaded', async () => {
+    if (typeof aplicarTemaVisual === 'function') {
+        aplicarTemaVisual(localStorage.getItem('foton_tema') || 'dark');
+    }
+    if (localStorage.getItem('foton_ai_dock') === '1') {
+        toggleDockAgente(true);
+    }
     initSplitters();
     guardarCotizacion(obtenerCotizacion());
     renderRecientes();
 
-    $('#buscador').addEventListener('input', debouncedBuscarGeneral);
+    const buscInput = $('#buscador');
+    buscInput.addEventListener('input', debouncedBuscarGeneral);
+    buscInput.addEventListener('keydown', ev => {
+        if (ev.key === 'Enter') {
+            ev.preventDefault();
+            cerrarOmnibarDropdown();
+            if (buscInput.value.trim().length >= 2) {
+                cambiarTab('buscar');
+                buscarPiezas(1);
+            }
+        }
+    });
+    document.addEventListener('click', ev => {
+        if (!ev.target.closest('.search-input-wrap')) {
+            cerrarOmnibarDropdown();
+        }
+    });
     $('#filtro-vehiculo').addEventListener('input', e => filtrarVehiculosSidebar(e.target.value));
 
     // Escucha global de Ctrl+V para pegar capturas/fotos de WhatsApp directo al Escáner IA
@@ -871,7 +921,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     await cargarVins();
 
-    if (urlTab && ['arbol', 'lista', 'buscar', 'inventario', 'tabla-maestra'].includes(urlTab)) {
+    if (urlTab && ['arbol', 'kits', 'lista', 'buscar', 'inventario', 'tabla-maestra'].includes(urlTab)) {
         cambiarTab(urlTab);
     }
     if (urlVin) {

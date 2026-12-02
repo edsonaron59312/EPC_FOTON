@@ -230,6 +230,9 @@ function filtrarVehiculosSidebar(q) {
     });
 }
 
+let _planosPorSubgrupoActual = {};
+let _kitsCachePorVin = {};
+
 function renderBarraVehiculo(info) {
     const bar = document.getElementById('vehicle-spec-bar');
     if (!bar) return;
@@ -254,6 +257,14 @@ function renderBarraVehiculo(info) {
             <span class="vspec-kpi" title="VINs de tu flota que comparten este mismo catálogo">Flota igual: <b>${Number(info.vins_mismo_modelo || 1).toLocaleString()}</b></span>
             <button class="btn-copy" onclick="compartirEnlaceActual()" title="Copiar enlace directo a este vehículo / pieza">🔗 Compartir</button>
         </div>
+        <div class="vspec-kits-strip">
+            <span style="font-size:10.5px; font-weight:700; color:var(--amber-400); text-transform:uppercase; margin-right:4px;">⚡ Kits Rápidos:</span>
+            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('filtros')">🛢️ Filtros y Afinamiento</button>
+            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('embrague')">🔧 Kit Embrague</button>
+            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('frenos')">🛑 Frenos</button>
+            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('refrigeracion')">🌡️ Refrigeración y Correas</button>
+            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('suspension')">🔩 Suspensión y Dirección</button>
+        </div>
     `;
 }
 
@@ -264,30 +275,40 @@ async function seleccionarVin(vin, elDom, conservarParte = false) {
     $$('.vin-row, .h-vin-row').forEach(e => e.classList.remove('active'));
     if (elDom) elDom.classList.add('active');
 
-    if (cambioDeVin && !conservarParte) {
-        if (typeof limpiarPanelDetalle === 'function') {
-            limpiarPanelDetalle(`Chasis ${vin} seleccionado. Elige un subgrupo o pieza del árbol para ver su fotografía y despiece.`);
+    if (cambioDeVin) {
+        rutaMosaicoIndices = [];
+        _planosPorSubgrupoActual = {};
+        if (!conservarParte) {
+            if (typeof limpiarPanelDetalle === 'function') {
+                limpiarPanelDetalle(`Chasis ${vin} seleccionado. Elige un sistema, tarjeta o pieza para ver su fotografía y despiece.`);
+            }
+            actualizarBreadcrumb([]);
         }
-        actualizarBreadcrumb([]);
     }
 
     const contArbol = document.getElementById('contenido-arbol');
     if (contArbol && modoActual === 'arbol') {
-        contArbol.innerHTML = '<div class="placeholder-box">Cargando estructura técnica del vehículo...</div>';
+        contArbol.innerHTML = '<div class="placeholder-box">Cargando estructura técnica y planos del vehículo...</div>';
     }
 
     try {
-        const [resTree, resVeh] = await Promise.all([
+        const [resTree, resVeh, resPrev] = await Promise.all([
             fetch(`/api/tree/${encodeURIComponent(vin)}`),
-            fetch(`/api/vehiculo/${encodeURIComponent(vin)}`)
+            fetch(`/api/vehiculo/${encodeURIComponent(vin)}`),
+            fetch(`/api/sistemas-resumen/${encodeURIComponent(vin)}`),
         ]);
         arbolActual = await resTree.json();
         if (resVeh.ok) {
             const infoVeh = await resVeh.json();
             renderBarraVehiculo(infoVeh);
         }
+        if (resPrev.ok) {
+            const dataPrev = await resPrev.json();
+            _planosPorSubgrupoActual = dataPrev.planos_por_subgrupo || {};
+        }
         renderizarArbol();
         if (modoActual === 'lista') renderizarListaVin();
+        else if (modoActual === 'kits') cargarYRenderizarKitsVehiculo();
         guardarReciente(vin);
         if (typeof actualizarContextoAgenteUI === 'function') actualizarContextoAgenteUI();
         sincronizarUrlEstado();
@@ -378,7 +399,193 @@ function renderNodo(nodo, nivel = 0, ruta = []) {
     return wrap;
 }
 
+function cambiarModoCatalogo(modoVista) {
+    modoCatalogoVista = modoVista === 'arbol' ? 'arbol' : 'mosaico';
+    localStorage.setItem('foton_vista_epc', modoCatalogoVista);
+    _sincronizarBotonesModoCatalogo();
+    renderizarArbol();
+}
+
+function _sincronizarBotonesModoCatalogo() {
+    const bMos = document.getElementById('btn-modo-mosaico');
+    const bArb = document.getElementById('btn-modo-arbol');
+    const bExp = document.getElementById('btn-tree-expand');
+    const bCol = document.getElementById('btn-tree-collapse');
+    const esArb = modoCatalogoVista === 'arbol';
+    if (bMos) bMos.classList.toggle('active', !esArb);
+    if (bArb) bArb.classList.toggle('active', esArb);
+    if (bExp) bExp.style.display = esArb ? 'inline-block' : 'none';
+    if (bCol) bCol.style.display = esArb ? 'inline-block' : 'none';
+}
+
+function _contarMetricasNodo(nodo) {
+    let piezas = 0, planos = 0, fotos = 0, primerSvg = '';
+    const caminar = n => {
+        if (n.codigo && _planosPorSubgrupoActual[n.codigo] && !primerSvg) {
+            primerSvg = _planosPorSubgrupoActual[n.codigo];
+        }
+        if (n.tiene_imagen) planos++;
+        if (n.tiene_foto) fotos++;
+        if (!n.children || !n.children.length) {
+            if (!n.es_ensamble) piezas++;
+            return;
+        }
+        n.children.forEach(caminar);
+    };
+    caminar(nodo);
+    return { piezas, planos, fotos, primerSvg };
+}
+
+function navegarMosaicoRuta(nuevosIndices) {
+    rutaMosaicoIndices = nuevosIndices;
+    renderizarMosaicoCatalogo();
+}
+
+function renderizarMosaicoCatalogo() {
+    const cont = document.getElementById('contenido-arbol');
+    if (!cont) return;
+    cont.innerHTML = '';
+
+    if (!arbolActual || !vinActivo) {
+        cont.innerHTML = `
+            <div class="empty-hero-state">
+                <div class="empty-hero-icon">🚛</div>
+                <div class="empty-hero-title">Selecciona un vehículo FOTON o escanea una foto</div>
+                <div class="empty-hero-sub">Elige un chasis en la barra izquierda, busca con <b>Ctrl + K</b> en la Omnibar o pulsa <b>📸 Escáner Foto / VIN</b>.</div>
+            </div>
+        `;
+        return;
+    }
+
+    // Resolver ruta actual dentro de arbolActual
+    let listaActual = arbolActual;
+    const nodosRuta = [];
+    for (const idx of rutaMosaicoIndices) {
+        const nodo = listaActual && listaActual[idx];
+        if (!nodo) {
+            rutaMosaicoIndices = [];
+            listaActual = arbolActual;
+            nodosRuta.length = 0;
+            break;
+        }
+        nodosRuta.push(nodo);
+        listaActual = nodo.children || [];
+    }
+
+    actualizarBreadcrumb(nodosRuta);
+
+    // Barra superior de navegación cuando estamos dentro de un Sistema o Subgrupo
+    let headerNavHtml = '';
+    if (nodosRuta.length > 0) {
+        const ultimo = nodosRuta[nodosRuta.length - 1];
+        const rutaPadreStr = JSON.stringify(rutaMosaicoIndices.slice(0, -1));
+        headerNavHtml = `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; padding:8px 12px; background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:7px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <button type="button" class="btn-copy" onclick='navegarMosaicoRuta(${rutaPadreStr})'>← Volver</button>
+                    ${nodosRuta.length > 1 ? `<button type="button" class="btn-copy" onclick="navegarMosaicoRuta([])">🏠 Sistemas</button>` : ''}
+                    <strong style="font-size:13px; color:var(--amber-400);">${escHtml(ultimo.nombre)}</strong>
+                    ${ultimo.codigo ? `<span style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">${escHtml(ultimo.codigo)}</span>` : ''}
+                </div>
+                <div style="display:flex; align-items:center; gap:6px;">
+                    ${ultimo.tiene_imagen && ultimo.codigo ? `<button type="button" class="btn-action-blueprint" style="padding:4px 10px;" onclick="abrirModalC3DConHojas('${escHtml(ultimo.codigo)}')">📐 Abrir Plano Interactivo</button>` : ''}
+                    <span style="font-size:11px; color:var(--text-muted);">${listaActual.length} elemento${listaActual.length === 1 ? '' : 's'}</span>
+                </div>
+            </div>
+        `;
+    }
+
+    // Si todos los hijos son piezas hojas (sin sub-hijos), mostrar grilla compacta de piezas + acciones rápidas
+    const sonTodasPiezasHoja = listaActual.length > 0 && listaActual.every(n => !n.children || n.children.length === 0);
+    if (sonTodasPiezasHoja && nodosRuta.length > 0) {
+        cont.innerHTML = `
+            ${headerNavHtml}
+            <table class="table-enterprise">
+                <thead>
+                    <tr>
+                        <th style="width:26%;">Código OEM</th>
+                        <th style="width:46%;">Descripción Técnica</th>
+                        <th style="width:14%;">Multimedia</th>
+                        <th style="width:14%; text-align:center;">Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${listaActual.map(p => `
+                        <tr onclick="mostrarDetalle('${escHtml(p.codigo || '')}')">
+                            <td style="font-family:var(--font-mono); font-weight:700; color:var(--amber-400);">${escHtml(p.codigo || '—')}</td>
+                            <td style="font-weight:500;">${escHtml(p.nombre)}</td>
+                            <td>
+                                ${p.tiene_foto ? '<span class="media-pill foto">FOTO</span> ' : ''}
+                                ${p.tiene_imagen ? '<span class="media-pill diag">SVG</span>' : ''}
+                            </td>
+                            <td style="text-align:center; white-space:nowrap;">
+                                <button type="button" class="btn-copy" onclick="event.stopPropagation(); mostrarDetalle('${escHtml(p.codigo || '')}')">Ficha</button>
+                                ${p.codigo ? `<button type="button" class="btn-copy" style="color:var(--amber-400);" data-cod="${escHtml(p.codigo)}" data-nom="${escHtml(p.nombre)}" onclick="event.stopPropagation(); agregarACotizacion(this.dataset.cod, this.dataset.nom)">+</button>` : ''}
+                            </td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        `;
+        return;
+    }
+
+    // Renderizar Mosaico Visual de Sistemas (nivel 0) o Subgrupos/Contenedores (nivel >= 1)
+    const tarjetasHtml = listaActual.map((nodo, idx) => {
+        const met = _contarMetricasNodo(nodo);
+        const nuevaRuta = JSON.stringify([...rutaMosaicoIndices, idx]);
+        const tieneHijos = nodo.children && nodo.children.length > 0;
+        const svgPreviewUrl = (nodo.codigo && _planosPorSubgrupoActual[nodo.codigo]) || met.primerSvg || '';
+        const iconoCat = nodo.icono_sistema || (tieneHijos ? 'subgrupo' : 'pieza');
+        const subEjemplos = (nodo.children || []).slice(0, 3).map(h => h.nombre);
+
+        return `
+            <div class="mosaic-card" onclick='${tieneHijos ? `navegarMosaicoRuta(${nuevaRuta});` : ''}${nodo.codigo ? ` mostrarDetalle("${escHtml(nodo.codigo)}");` : ''}'>
+                <div class="mosaic-card-head">
+                    <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                        <span class="mosaic-icon-box">${iconoSistemaSvg(iconoCat)}</span>
+                        <div style="min-width:0;">
+                            <div class="mosaic-title">${escHtml(nodo.nombre)}</div>
+                            ${nodo.codigo ? `<div style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted); margin-top:1px;">${escHtml(nodo.codigo)}</div>` : ''}
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:4px; flex-shrink:0;">
+                        ${(nodo.tiene_imagen || met.planos > 0) ? `<span class="media-pill diag">${nodosRuta.length === 0 ? `${met.planos} SVG` : 'SVG'}</span>` : ''}
+                        ${nodo.tiene_foto ? '<span class="media-pill foto">FOTO</span>' : ''}
+                    </div>
+                </div>
+
+                ${svgPreviewUrl ? `
+                    <div class="mosaic-preview-frame">
+                        <img src="${escHtml(svgPreviewUrl)}" loading="lazy" alt="Plano ${escHtml(nodo.nombre)}">
+                    </div>
+                ` : ''}
+
+                ${nodosRuta.length === 0 && subEjemplos.length ? `
+                    <div class="mosaic-sub-tags">
+                        ${subEjemplos.map(s => `<span class="mosaic-sub-tag">${escHtml(s)}</span>`).join('')}
+                    </div>
+                ` : ''}
+
+                <div class="mosaic-meta">
+                    <span>${tieneHijos ? `<b>${nodo.children.length}</b> ${nodosRuta.length === 0 ? 'subgrupos' : 'ítems'} · ` : ''}<b>${met.piezas}</b> piezas</span>
+                    ${nodo.tiene_imagen && nodo.codigo
+                        ? `<button type="button" class="btn-copy" style="padding:2px 7px; font-size:10px; color:#93c5fd;" onclick="event.stopPropagation(); abrirModalC3DConHojas('${escHtml(nodo.codigo)}')">📐 Plano</button>`
+                        : `<span style="color:var(--amber-400); font-weight:700;">Abrir →</span>`}
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    cont.innerHTML = `${headerNavHtml}<div class="mosaic-grid">${tarjetasHtml}</div>`;
+}
+
 function renderizarArbol() {
+    _sincronizarBotonesModoCatalogo();
+    if (modoCatalogoVista !== 'arbol') {
+        renderizarMosaicoCatalogo();
+        return;
+    }
     const cont = document.getElementById('contenido-arbol');
     cont.innerHTML = '';
     if (!arbolActual || !vinActivo) {
@@ -388,6 +595,103 @@ function renderizarArbol() {
     const frag = document.createDocumentFragment();
     arbolActual.forEach(n => frag.appendChild(renderNodo(n, 0)));
     cont.appendChild(frag);
+}
+
+function abrirKitRapido(kitId) {
+    if (!vinActivo) {
+        mostrarToast('Primero selecciona un vehículo para armar sus kits exactos', 'info');
+        return;
+    }
+    cambiarTab('kits');
+    cargarYRenderizarKitsVehiculo(kitId);
+}
+
+async function cargarYRenderizarKitsVehiculo(kitFocusId = '') {
+    const cont = document.getElementById('contenido-kits');
+    if (!cont) return;
+    if (!vinActivo) {
+        cont.innerHTML = '<div class="placeholder-box">Selecciona un chasis a la izquierda para generar sus Kits Comerciales de Mostrador.</div>';
+        return;
+    }
+
+    let data = _kitsCachePorVin[vinActivo];
+    if (!data) {
+        cont.innerHTML = '<div class="placeholder-box">Generando kits exactos para este chasis desde Supabase...</div>';
+        try {
+            const res = await fetch(`/api/kits/${encodeURIComponent(vinActivo)}`);
+            data = await res.json();
+            _kitsCachePorVin[vinActivo] = data;
+        } catch (e) {
+            cont.innerHTML = '<div class="placeholder-box">Error al consultar kits del vehículo.</div>';
+            return;
+        }
+    }
+
+    const kits = (data.kits || []).filter(k => k.piezas && k.piezas.length > 0);
+    if (!kits.length) {
+        cont.innerHTML = '<div class="placeholder-box">No se encontraron kits pre-armados para esta plataforma.</div>';
+        return;
+    }
+
+    window._kitsActivosMap = {};
+    kits.forEach(k => { window._kitsActivosMap[k.id] = k.piezas; });
+
+    cont.innerHTML = kits.map(k => `
+        <div class="kit-section-card" id="kit-box-${escHtml(k.id)}">
+            <div class="kit-section-head">
+                <div>
+                    <div style="font-size:13.5px; font-weight:700; color:var(--text-primary);">${escHtml(k.icono)} ${escHtml(k.titulo)} <span style="font-family:var(--font-mono); font-size:11px; color:var(--amber-400);">(${k.piezas.length})</span></div>
+                    <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">${escHtml(k.descripcion)}</div>
+                </div>
+                <button type="button" class="btn-action-primary" onclick="cotizarKitCompletoMostrador('${escHtml(k.id)}', '${escHtml(k.titulo)}')">
+                    🛒 Agregar todo el Kit (${k.piezas.length})
+                </button>
+            </div>
+            <table class="table-enterprise">
+                <thead>
+                    <tr>
+                        <th style="width:9%;">Foto</th>
+                        <th style="width:23%;">Código OEM</th>
+                        <th style="width:40%;">Descripción</th>
+                        <th style="width:16%;">Sistema</th>
+                        <th style="width:12%; text-align:center;">Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${k.piezas.map(p => `
+                        <tr onclick="mostrarDetalle('${escHtml(p.codigo)}')">
+                            <td>
+                                ${p.foto_url
+                                    ? `<img src="${escHtml(p.foto_url)}" alt="Foto" style="width:36px; height:36px; object-fit:contain; background:#fff; border-radius:4px; border:1px solid var(--border-subtle);" onclick="event.stopPropagation(); abrirLightbox('${escHtml(p.foto_url)}')">`
+                                    : `<span style="font-size:10px; color:var(--text-muted);">OEM</span>`}
+                            </td>
+                            <td style="font-family:var(--font-mono); font-weight:700; color:var(--amber-400);">${escHtml(p.codigo)}</td>
+                            <td>${escHtml(p.nombre)}</td>
+                            <td style="font-size:11px; color:var(--text-muted);">${escHtml(p.rama)}</td>
+                            <td style="text-align:center; white-space:nowrap;">
+                                ${p.subgrupo_codigo ? `<button type="button" class="btn-copy" style="color:#93c5fd;" title="Ver en plano" onclick="event.stopPropagation(); abrirModalC3DConHojas('${escHtml(p.subgrupo_codigo)}', '${escHtml(p.callout || '')}', '', '${escHtml(p.codigo)}')">📐</button>` : ''}
+                                <button type="button" class="btn-copy" style="color:var(--amber-400);" data-cod="${escHtml(p.codigo)}" data-nom="${escHtml(p.nombre)}" data-cant="${escHtml(p.cantidad || '1')}" onclick="event.stopPropagation(); agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant)">+ Pedido</button>
+                            </td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        </div>
+    `).join('');
+
+    if (kitFocusId) {
+        setTimeout(() => {
+            const box = document.getElementById(`kit-box-${kitFocusId}`);
+            if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+    }
+}
+
+function cotizarKitCompletoMostrador(kitId, tituloKit) {
+    const piezas = (window._kitsActivosMap && window._kitsActivosMap[kitId]) || [];
+    if (!piezas.length) return;
+    piezas.forEach(p => agregarACotizacion(p.codigo, p.nombre, p.cantidad || 1));
+    mostrarToast(`Kit agregado (${piezas.length} ítems): ${tituloKit}`, 'success');
 }
 
 function _buscarRutaEnDatos(nodos, codigoObjetivo, camino = []) {
@@ -405,7 +709,12 @@ function _buscarRutaEnDatos(nodos, codigoObjetivo, camino = []) {
 
 function enfocarCodigoEnArbol(codigo) {
     if (!codigo || !arbolActual) return;
+    if (modoCatalogoVista !== 'arbol') {
+        modoCatalogoVista = 'arbol';
+        localStorage.setItem('foton_vista_epc', 'arbol');
+    }
     if (modoActual !== 'arbol') cambiarTab('arbol');
+    else renderizarArbol();
     const camino = _buscarRutaEnDatos(arbolActual, codigo);
     if (!camino) return;
 

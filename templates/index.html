@@ -9,23 +9,26 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://optegeuofsgchrsqanxz.supabase.co" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/epc.css?v=9">
+    <link rel="stylesheet" href="/static/css/epc.css?v=10">
 </head>
 <body>
 
     <header class="enterprise-header">
         <div class="brand-area">
+            <button type="button" class="btn-copy" onclick="toggleSidebarFlota()" title="Mostrar / ocultar barra lateral de Flota" style="padding:4px 8px; font-size:12px;">☰ Flota</button>
             <span class="brand-logo-mark">F</span>
-            <span>FOTON EPC Enterprise</span>
-            <span class="badge-system">Supabase PostgreSQL · Nube Activa</span>
+            <span>FOTON EPC <span style="color:var(--amber-400);">v2.0</span></span>
+            <span class="badge-system">Enterprise · Supabase Cloud</span>
         </div>
         <div class="header-actions">
             <div class="header-vin-pill">
                 <span>Chasis Activo:</span>
                 <strong id="chip-vin-activo" style="color: var(--amber-400); font-family: var(--font-mono);">NINGUNO</strong>
             </div>
-            <button class="btn-copy" onclick="compartirEnlaceActual()" title="Copiar enlace directo a la vista actual">🔗 Enlace</button>
-            <button class="btn-action-primary" onclick="toggleModalCotizacion()" style="display:flex; align-items:center; gap:6px; padding:6px 12px;">
+            <button type="button" class="btn-copy" id="btn-tema-toggle" onclick="toggleTemaVisual()" title="Cambiar entre Modo Oscuro Carbono y Modo Claro Industrial de Mostrador">☀️ Claro</button>
+            <button type="button" class="btn-copy" onclick="compartirEnlaceActual()" title="Copiar enlace directo a la vista actual">🔗 Enlace</button>
+            <button type="button" class="btn-action-blueprint" style="padding:5px 10px;" onclick="toggleAgente()" title="Abrir / cerrar Asesor Experto de Ventas y Visión IA">🤖 Asesor IA</button>
+            <button type="button" class="btn-action-primary" onclick="toggleModalCotizacion()" style="display:flex; align-items:center; gap:6px; padding:6px 12px;">
                 🛒 Lista de Pedido (<span id="badge-cotizacion-count">0</span>)
             </button>
         </div>
@@ -51,17 +54,20 @@
         <!-- ÁREA CENTRAL DE TRABAJO -->
         <main class="col-panel" id="col-central">
             <div class="workspace-toolbar">
-                <div class="search-input-wrap">
-                    <span class="search-icon">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                    </span>
-                    <input type="text" id="buscador" class="input-glass" placeholder="Buscar repuesto por código OEM, descripción técnica o VIN...">
-                    <span class="kbd-hint">Ctrl + K</span>
+                <div class="omnibar-row">
+                    <div class="search-input-wrap" style="flex:1;">
+                        <span class="search-icon">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                        </span>
+                        <input type="text" id="buscador" class="input-glass" autocomplete="off" placeholder="Omnibar: código OEM, nombre de pieza en español/inglés, placa o VIN...">
+                        <span class="kbd-hint">Ctrl + K</span>
+                        <div id="omnibar-dropdown" class="omnibar-dropdown" style="display:none;"></div>
+                    </div>
+                    <button type="button" class="btn-action-blueprint omnibar-scan-btn" onclick="abrirEscanerFotoIA()" title="Pega (Ctrl+V) o sube foto de WhatsApp: Tarjeta de Propiedad VIN, Etiqueta OEM o Pieza">
+                        📸 Escáner Foto / VIN
+                    </button>
                 </div>
-                <button type="button" class="btn-action-blueprint" style="display:flex; align-items:center; gap:5px; white-space:nowrap; padding:6px 11px; flex-shrink:0;" onclick="abrirEscanerFotoIA()" title="Pega (Ctrl+V) o sube foto de WhatsApp: Tarjeta de Propiedad VIN, Etiqueta OEM o Pieza">
-                    📸 Escáner Foto / VIN
-                </button>
-                <div style="display: flex; gap: 6px; overflow-x: auto;" id="recent-vins-wrap"></div>
+                <div class="recent-vins-bar" id="recent-vins-wrap"></div>
             </div>
 
             <!-- TARJETA TÉCNICA DEL VEHÍCULO ACTIVO -->
@@ -69,15 +75,20 @@
 
             <!-- PESTAÑAS PRINCIPALES -->
             <div class="workspace-tabs">
-                <button class="tab-nav-btn active" data-tab="arbol" onclick="cambiarTab('arbol')">Árbol EPC</button>
+                <button class="tab-nav-btn active" data-tab="arbol" onclick="cambiarTab('arbol')">Catálogo EPC</button>
+                <button class="tab-nav-btn" data-tab="kits" onclick="cambiarTab('kits')">⚡ Kits Rápidos</button>
                 <button class="tab-nav-btn" data-tab="lista" onclick="cambiarTab('lista')">Lista por VIN</button>
                 <button class="tab-nav-btn" data-tab="buscar" id="tab-nav-buscar" onclick="cambiarTab('buscar')">Búsqueda Global</button>
                 <button class="tab-nav-btn" data-tab="inventario" onclick="cambiarTab('inventario')">Modelos</button>
                 <button class="tab-nav-btn" data-tab="tabla-maestra" onclick="cambiarTab('tabla-maestra')">Tabla Maestra (84k)</button>
 
-                <div style="margin-left: auto; display: flex; gap: 4px;">
-                    <button class="btn-copy" onclick="expandirTodo()" title="Expandir todos los sistemas">+</button>
-                    <button class="btn-copy" onclick="colapsarTodo()" title="Colapsar todos los sistemas">−</button>
+                <div style="margin-left: auto; display: flex; align-items: center; gap: 5px;" id="controles-vista-epc">
+                    <div class="view-mode-switch" title="Alternar entre Mosaico Visual con Planos y Árbol Clásico">
+                        <button type="button" id="btn-modo-mosaico" class="vmode-btn active" onclick="cambiarModoCatalogo('mosaico')">🗂️ Tarjetas</button>
+                        <button type="button" id="btn-modo-arbol" class="vmode-btn" onclick="cambiarModoCatalogo('arbol')">🌳 Árbol</button>
+                    </div>
+                    <button class="btn-copy" id="btn-tree-expand" style="display:none;" onclick="expandirTodo()" title="Expandir todos los sistemas">+</button>
+                    <button class="btn-copy" id="btn-tree-collapse" style="display:none;" onclick="colapsarTodo()" title="Colapsar todos los sistemas">−</button>
                 </div>
             </div>
 
@@ -85,10 +96,21 @@
                 <span>Ruta técnica del catálogo</span>
             </div>
 
-            <!-- VISTA 1: ÁRBOL RECURSIVO MULTINIVEL -->
+            <!-- VISTA 1: CATÁLOGO EPC (MOSAICO VISUAL DE TARJETAS + ÁRBOL CLÁSICO) -->
             <div class="view-pane active" id="pane-arbol">
                 <div class="panel-scrollable" id="contenido-arbol">
-                    <div class="placeholder-box">Selecciona un VIN de la izquierda para desplegar sus sistemas, subgrupos y piezas.</div>
+                    <div class="empty-hero-state">
+                        <div class="empty-hero-icon">🚛</div>
+                        <div class="empty-hero-title">Selecciona un vehículo FOTON o escanea una foto</div>
+                        <div class="empty-hero-sub">Elige un chasis a la izquierda, usa <b>Ctrl + K</b> en la Omnibar superior o pulsa <b>📸 Escáner Foto / VIN</b> para leer tarjetas de propiedad y repuestos por WhatsApp.</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- VISTA 1B: KITS RÁPIDOS DE MOSTRADOR POR CHASIS -->
+            <div class="view-pane" id="pane-kits">
+                <div class="panel-scrollable" id="contenido-kits">
+                    <div class="placeholder-box">Selecciona un chasis para generar automáticamente sus Kits de Filtros, Embrague, Frenos, Refrigeración y Suspensión.</div>
                 </div>
             </div>
 
@@ -268,6 +290,20 @@
         </div>
     </div>
 
+    <!-- MODAL DE MATRIZ DE COMPATIBILIDAD CRUZADA ENTRE MODELOS Y SERIES BJ -->
+    <div id="modal-compatibilidad" class="modal-overlay-enterprise" onclick="if(event.target===this) cerrarModalCompatibilidad()">
+        <div class="modal-compat-card">
+            <div class="modal-c3d-top">
+                <div>
+                    <span style="font-weight:700; color:var(--amber-400);">🔄 Matriz de Compatibilidad Cruzada y Variantes OEM</span>
+                    <span id="compat-subtitulo" style="margin-left:10px; font-family:var(--font-mono); font-size:12px; color:var(--text-secondary);"></span>
+                </div>
+                <button type="button" class="btn-copy" onclick="cerrarModalCompatibilidad()">✕ Cerrar</button>
+            </div>
+            <div id="compat-body" style="padding:16px; overflow-y:auto; max-height:calc(84vh - 54px);"></div>
+        </div>
+    </div>
+
     <!-- MODAL LIGHTBOX FOTOS -->
     <div id="lightbox-modal" onclick="if(event.target===this) cerrarLightbox()">
         <button class="lightbox-close" onclick="cerrarLightbox()">&times;</button>
@@ -286,9 +322,10 @@
                 <span id="agente-topbar-titulo" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Asesor Experto Ventas FOTON</span>
             </div>
             <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;" onclick="event.stopPropagation()">
+                <button class="btn-copy" id="agente-btn-dock" onclick="toggleDockAgente()" title="Acoplar como columna lateral fija / Ventana flotante">📌</button>
                 <button class="btn-copy" onclick="limpiarChatAgente()" title="Nueva conversación">🗑️</button>
                 <button class="btn-copy" id="agente-btn-min" onclick="minimizarAgente()" title="Minimizar / Restaurar">−</button>
-                <button class="btn-copy" onclick="toggleExpandirAgente()" title="Ampliar / reducir ventana">⤢</button>
+                <button class="btn-copy" id="agente-btn-exp" onclick="toggleExpandirAgente()" title="Ampliar / reducir ventana">⤢</button>
                 <button class="btn-copy" onclick="toggleAgente()" title="Cerrar">✕</button>
             </div>
         </div>
@@ -331,9 +368,9 @@
 
     <div id="toast-container"></div>
 
-    <script src="/static/js/core.js?v=9"></script>
-    <script src="/static/js/flota-arbol.js?v=9"></script>
-    <script src="/static/js/detalle-visor.js?v=9"></script>
-    <script src="/static/js/cotizador-agente.js?v=9"></script>
+    <script src="/static/js/core.js?v=10"></script>
+    <script src="/static/js/flota-arbol.js?v=10"></script>
+    <script src="/static/js/detalle-visor.js?v=10"></script>
+    <script src="/static/js/cotizador-agente.js?v=10"></script>
 </body>
 </html>

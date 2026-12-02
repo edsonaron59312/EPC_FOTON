@@ -74,35 +74,9 @@ C3D_DIR = RESULTADOS_DIR / "c3d"
 print(f"[STORAGE] Repositorio multimedia activo en: {RESULTADOS_DIR}", flush=True)
 
 # ============================================================================
-# CONFIGURACIÓN Y POOL DE CONEXIONES POSTGRESQL MULTIHILO
+# CONFIGURACIÓN Y POOL DE CONEXIONES POSTGRESQL RESILIENTE (epc_db.py)
 # ============================================================================
-PG_CONFIG = {
-    "host": os.environ.get("PG_HOST", "127.0.0.1"),
-    "database": os.environ.get("PG_DATABASE", "DB_MINIMARKET"),
-    "user": os.environ.get("PG_USER", "postgres"),
-    "password": os.environ.get("PG_PASSWORD", "1234"),
-    "port": int(os.environ.get("PG_PORT", 5432)),
-}
-
-_supa_url = (os.environ.get("SUPABASE_DATABASE_URL") or "").strip().strip('"')
-_neon_url = (os.environ.get("NEON_DATABASE_URL") or "").strip().strip('"')
-_gen_url = (os.environ.get("DATABASE_URL") or "").strip().strip('"')
-_db_url = _supa_url or _neon_url or _gen_url
-
-if _db_url:
-    _db_url = _db_url.replace("&channel_binding=require", "")
-    _db_proveedor = "Supabase" if _supa_url else ("Neon" if _neon_url else "PostgreSQL URL")
-    _es_serverless = bool(os.environ.get("VERCEL"))
-    print(f"[DB] Conectando a {_db_proveedor} ({'serverless' if _es_serverless else 'pool multihilo'})...", flush=True)
-    pg_pool = psycopg2.pool.ThreadedConnectionPool(
-        minconn=1 if _es_serverless else 2,
-        maxconn=4 if _es_serverless else 16,
-        dsn=_db_url,
-        keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=5
-    )
-else:
-    print(f"[DB] Conectando a PostgreSQL local ({PG_CONFIG['host']}:{PG_CONFIG['port']}/{PG_CONFIG['database']})...", flush=True)
-    pg_pool = psycopg2.pool.ThreadedConnectionPool(minconn=2, maxconn=25, **PG_CONFIG)
+from epc_db import pg_pool, get_db
 
 INCLUIR_PLACAS = False
 FILTRO_VIN = "1=1" if INCLUIR_PLACAS else "LENGTH(vin) = 17"
@@ -110,27 +84,6 @@ FILTRO_VIN_V = "1=1" if INCLUIR_PLACAS else "LENGTH(v.vin) = 17"
 
 _NIVEL_CON_CODIGO = re.compile(r"^(.*?)\(([A-Za-z0-9][A-Za-z0-9._\-]{4,})\)\s*$")
 _CJK = re.compile(r"[\u3400-\u9fff]")
-
-
-@contextmanager
-def get_db(readonly: bool = False):
-    conn = pg_pool.getconn()
-    prev_autocommit = conn.autocommit
-    try:
-        if readonly and not prev_autocommit:
-            conn.autocommit = True
-        elif not readonly and prev_autocommit:
-            conn.autocommit = False
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            yield cur
-        if not readonly:
-            conn.commit()
-    except Exception:
-        if not conn.autocommit:
-            conn.rollback()
-        raise
-    finally:
-        pg_pool.putconn(conn)
 
 
 _RUTAS_CACHE_CATALOGO = (
@@ -143,10 +96,14 @@ _RUTAS_CACHE_CATALOGO = (
     "/api/filtros",
     "/api/maestro/filtros",
     "/api/agente/modelos-bj",
+    "/api/compatibilidad/",
+    "/api/kits/",
+    "/api/sistemas-resumen/",
 )
 _RUTAS_CACHE_BUSQUEDA = (
     "/api/buscar",
     "/api/maestro/buscar",
+    "/api/autocompletar",
 )
 
 
@@ -371,7 +328,34 @@ def extraer_bom_de_xml_foton(xml_source, view_filtro=""):
     return items
 
 
-def _normalizar_lista_bom(rows_dict: list[dict], con_foto: set[str] | None = None) -> list[dict]:
+def _normalizar_lista_bom(rows_dict: list[dict], con_foto: set[str] | None = None, cur=None) -> list[dict]:
+    mapa_fotos = {}
+    if cur is not None and rows_dict and tabla_existe(cur, "fotos_partes_galeria"):
+        cods = list({(r.get('codigo_parte') or r.get('codigo') or '').strip() for r in rows_dict if (r.get('codigo_parte') or r.get('codigo'))})
+        if cods:
+            cur.execute("""
+                SELECT DISTINCT ON (codigo_parte) codigo_parte, ruta_foto, codigo_vehiculo
+                FROM fotos_partes_galeria
+                WHERE codigo_parte = ANY(%s)
+                ORDER BY codigo_parte, indice_foto
+            """, (cods,))
+            usar_cdn_directa = bool(
+                SUPABASE_URL
+                and SUPABASE_STORAGE_ENABLED
+                and (FORZAR_CLOUD_MEDIA or not FOTOS_PARTES_DIR.exists())
+            )
+            for rf in cur.fetchall():
+                ruta = (rf['ruta_foto'] or '').replace('\\', '/').strip()
+                if not ruta:
+                    continue
+                partes_r = ruta.split('/')
+                nombre_f = partes_r[-1]
+                if usar_cdn_directa:
+                    mapa_fotos[rf['codigo_parte']] = _url_supabase_public(f"fotos_unicas/{Path(nombre_f).stem}.webp")
+                else:
+                    carpeta_r = partes_r[-2] if len(partes_r) >= 2 else (rf['codigo_vehiculo'] or 'general')
+                    mapa_fotos[rf['codigo_parte']] = f"/fotos/{carpeta_r}/{nombre_f}"
+
     salida = []
     for r in rows_dict:
         callout = str(r.get('callout') or r.get('globo') or '')
@@ -385,6 +369,7 @@ def _normalizar_lista_bom(rows_dict: list[dict], con_foto: set[str] | None = Non
         else:
             view_str = str(v_raw)
             vistas_list = [x.strip() for x in view_str.split(",") if x.strip()] or ['view_0']
+        f_url = mapa_fotos.get(cod, '')
         salida.append({
             'callout': callout,
             'globo': callout,
@@ -398,7 +383,8 @@ def _normalizar_lista_bom(rows_dict: list[dict], con_foto: set[str] | None = Non
             'rev': str(r.get('rev') or 'A'),
             'view_id': view_str,
             'vistas': vistas_list,
-            'tiene_foto': bool(con_foto and cod in con_foto),
+            'tiene_foto': bool(f_url or (con_foto and cod in con_foto)),
+            'foto_url': f_url,
         })
     return salida
 
@@ -448,7 +434,7 @@ def obtener_bom_subgrupo(cur, codigo: str, cv: str = "", view_id: str = "") -> l
             ])
             rows = cur.fetchall()
             if rows:
-                return _normalizar_lista_bom([dict(r) for r in rows])
+                return _normalizar_lista_bom([dict(r) for r in rows], cur=cur)
         else:
             if v_clean != "__ALL__":
                 cur.execute(f"""
@@ -469,7 +455,7 @@ def obtener_bom_subgrupo(cur, codigo: str, cv: str = "", view_id: str = "") -> l
                 """, [codigo, codigo] + ([cv] if cv else []))
                 rows = cur.fetchall()
                 if rows:
-                    return _normalizar_lista_bom([dict(r) for r in rows])
+                    return _normalizar_lista_bom([dict(r) for r in rows], cur=cur)
 
             # Fallback a todas las hojas del paquete si no usa view_0 o se pidió __ALL__
             cur.execute(f"""
@@ -489,7 +475,7 @@ def obtener_bom_subgrupo(cur, codigo: str, cv: str = "", view_id: str = "") -> l
             """, [codigo, codigo] + ([cv] if cv else []))
             rows = cur.fetchall()
             if rows:
-                return _normalizar_lista_bom([dict(r) for r in rows])
+                return _normalizar_lista_bom([dict(r) for r in rows], cur=cur)
 
     # 2. Intentar desde la columna XML de la tabla c3d_paquetes
     carpeta_c3d = ""
@@ -2047,6 +2033,22 @@ def serve_foto(subpath):
         if coincidencias:
             return send_from_directory(coincidencias[0].parent, coincidencias[0].name)
     return jsonify({"error": "Foto no encontrada", "solicitada": subpath}), 404
+
+
+# ============================================================================
+# SERVICIOS ENTERPRISE V2.0 (AUTOCOMPLETADO, COMPATIBILIDAD Y KITS RÁPIDOS)
+# ============================================================================
+from epc_servicios_pro import crear_blueprint_enterprise
+
+app.register_blueprint(
+    crear_blueprint_enterprise(
+        get_db_fn=get_db,
+        mapa_vin=_MAPA_VIN,
+        asegurar_buscador_fn=asegurar_buscador,
+        cargar_vins_fn=_cargar_vins_en_memoria,
+        fotos_dir=FOTOS_PARTES_DIR,
+    )
+)
 
 
 # ============================================================================

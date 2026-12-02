@@ -36,15 +36,101 @@ async function inicializarFiltrosBusqueda() {
     }
 }
 
+let _omniAbortCtrl = null;
+let _omniTimeout = null;
+
+function cerrarOmnibarDropdown() {
+    const dd = document.getElementById('omnibar-dropdown');
+    if (dd) dd.style.display = 'none';
+}
+
 function debouncedBuscarGeneral() {
-    clearTimeout(busquedaGeneralTimeout);
-    busquedaGeneralTimeout = setTimeout(() => {
-        const q = $('#buscador').value.trim();
-        if (q.length >= 2) {
-            if (modoActual !== 'buscar') cambiarTab('buscar');
-            buscarPiezas(1);
+    const input = $('#buscador');
+    const q = (input && input.value || '').trim();
+    clearTimeout(_omniTimeout);
+    if (q.length < 2) {
+        cerrarOmnibarDropdown();
+        return;
+    }
+    _omniTimeout = setTimeout(() => ejecutarAutocompletadoOmnibar(q), 160);
+    if (modoActual === 'buscar') {
+        clearTimeout(busquedaGeneralTimeout);
+        busquedaGeneralTimeout = setTimeout(() => buscarPiezas(1), 320);
+    }
+}
+
+async function ejecutarAutocompletadoOmnibar(q) {
+    const dd = document.getElementById('omnibar-dropdown');
+    if (!dd) return;
+    if (_omniAbortCtrl) {
+        try { _omniAbortCtrl.abort(); } catch (e) {}
+    }
+    _omniAbortCtrl = new AbortController();
+    try {
+        const res = await fetch(
+            `/api/autocompletar?q=${encodeURIComponent(q)}&vin=${encodeURIComponent(vinActivo || '')}`,
+            { signal: _omniAbortCtrl.signal }
+        );
+        if (!res.ok) return;
+        const d = await res.json();
+        const partes = d.partes || [];
+        const vins = d.vins || [];
+
+        if (!partes.length && !vins.length) {
+            dd.innerHTML = `<div style="padding:12px; font-size:12px; color:var(--text-muted); text-align:center;">Sin coincidencias rápidas para «${escHtml(q)}». Pulsa <b>Enter</b> para búsqueda profunda.</div>`;
+            dd.style.display = 'block';
+            return;
         }
-    }, 300);
+
+        let html = '';
+        if (vins.length) {
+            html += `<div class="omni-section-label">Vehículos en Flota</div>`;
+            html += vins.map(v => `
+                <div class="omni-item" onclick="cerrarOmnibarDropdown(); cargarVinDirecto('${escHtml(v.vin)}')">
+                    <div class="omni-thumb" style="background:rgba(59,130,246,0.12); color:#60a5fa; font-size:15px;">🚛</div>
+                    <div style="flex:1; min-width:0;">
+                        <div style="font-weight:700; font-size:12px; color:var(--text-primary);">${escHtml(v.modelo)} ${v.placa ? `<span class="vspec-placa" style="margin-left:4px;">${escHtml(v.placa)}</span>` : ''}</div>
+                        <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-muted);">${escHtml(v.vin)} · ${escHtml(v.codigo_vehiculo)}</div>
+                    </div>
+                    <span style="font-size:11px; color:var(--amber-400); font-weight:700;">Abrir VIN →</span>
+                </div>
+            `).join('');
+        }
+
+        if (partes.length) {
+            html += `<div class="omni-section-label">Repuestos y Ensambles Sugeridos</div>`;
+            html += partes.map(p => `
+                <div class="omni-item" onclick="cerrarOmnibarDropdown(); mostrarDetalle('${escHtml(p.codigo)}')">
+                    <div class="omni-thumb">
+                        ${p.foto_url
+                            ? `<img src="${escHtml(p.foto_url)}" alt="OEM">`
+                            : `<span style="font-size:9.5px; font-weight:700; color:#64748b;">OEM</span>`}
+                    </div>
+                    <div style="flex:1; min-width:0;">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <span style="font-family:var(--font-mono); font-weight:700; font-size:12px; color:var(--amber-400);">${escHtml(p.codigo)}</span>
+                            ${p.compatible_vin_activo ? `<span class="media-pill foto" style="font-size:9.5px;">✓ Tu Chasis</span>` : ''}
+                            ${p.tiene_plano ? `<span class="media-pill diag" style="font-size:9.5px;">SVG</span>` : ''}
+                        </div>
+                        <div style="font-size:12px; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(p.nombre)}</div>
+                    </div>
+                    <span style="font-size:10.5px; color:var(--text-muted); flex-shrink:0;">${escHtml(p.rama)}</span>
+                </div>
+            `).join('');
+        }
+
+        html += `
+            <div style="border-top:1px solid var(--border-subtle); margin-top:4px; padding:6px 8px; display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--amber-400); cursor:pointer; font-weight:600;"
+                 onclick="cerrarOmnibarDropdown(); cambiarTab('buscar'); buscarPiezas(1);">
+                <span>🔎 Ver todos los resultados en Búsqueda Global</span>
+                <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-muted);">Enter ↵</span>
+            </div>
+        `;
+        dd.innerHTML = html;
+        dd.style.display = 'block';
+    } catch (e) {
+        if (e && e.name === 'AbortError') return;
+    }
 }
 
 async function buscarPiezas(pag = 1) {
@@ -243,10 +329,12 @@ async function mostrarDetalle(codigo) {
                         <button class="btn-action-primary" style="padding:5px 10px;" data-cod="${escHtml(p.codigo)}" data-nom="${escHtml(nombrePrincipal)}" onclick="agregarACotizacion(this.dataset.cod, this.dataset.nom)">+ Pedido</button>
                     </div>
                 </div>
-                <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; font-size:11px; color:var(--text-secondary);">
-                    ${p.rama ? `<span>Sistema: <b style="color:#fff;">${escHtml(p.rama)}</b></span>` : ''}
-                    <span>Compatibilidad: <b style="color:#fff;">${Number(p.num_modelos || 0)} modelos · ${Number(p.num_vins || 0).toLocaleString()} VINs</b></span>
-                    ${vinActivo ? `<a href="#" style="color:#60a5fa; text-decoration:none; margin-left:auto;" onclick="event.preventDefault(); enfocarCodigoEnArbol('${escHtml(p.codigo)}')">Ver en árbol ↵</a>` : ''}
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; font-size:11px; color:var(--text-secondary);">
+                    ${p.rama ? `<span>Sistema: <b style="color:var(--text-primary);">${escHtml(p.rama)}</b></span>` : ''}
+                    <button type="button" class="compat-pill-btn" onclick="abrirModalCompatibilidad('${escHtml(p.codigo)}')" title="Ver matriz completa de modelos Foton, series BJ y variantes compatibles">
+                        🔄 ${Number(p.num_modelos || 0)} modelo${Number(p.num_modelos) === 1 ? '' : 's'} · ${Number(p.num_vins || 0).toLocaleString()} VINs ↗
+                    </button>
+                    ${vinActivo ? `<a href="#" style="color:#60a5fa; text-decoration:none; margin-left:auto; font-weight:600;" onclick="event.preventDefault(); enfocarCodigoEnArbol('${escHtml(p.codigo)}')">Ver en árbol ↵</a>` : ''}
                 </div>
             </div>
 
@@ -1163,6 +1251,7 @@ function actualizarHudSeleccionado(calloutStr, rowIdx, instActual, instTotal) {
     const cod = item.codigo_parte || '';
     const nom = item.nombre_parte || '';
     const cant = item.cantidad || '1';
+    const fotoUrl = item.foto_url || '';
 
     const selectorInstancias = instTotal > 1
         ? `<button class="btn-copy" style="padding:2px 7px; font-size:10.5px; color:var(--amber-400); border-color:rgba(245,158,11,0.45);" onclick="resaltarDesdeTabla('${escHtml(calloutStr)}', ${rowIdx}, true)" title="Este globo aparece ${instTotal} veces en el plano. Clic para ir al siguiente.">🎯 Ubicación ${instActual}/${instTotal} ↻</button>`
@@ -1177,10 +1266,11 @@ function actualizarHudSeleccionado(calloutStr, rowIdx, instActual, instTotal) {
     hud.style.display = 'flex';
     hud.innerHTML = `
         <div style="display:flex; align-items:center; gap:9px; min-width:0; flex-wrap:wrap;">
+            ${fotoUrl ? `<img class="hud-part-photo" src="${escHtml(fotoUrl)}" alt="Foto OEM" title="Clic para ampliar foto real del repuesto" onclick="abrirLightbox('${escHtml(fotoUrl)}')">` : ''}
             <span class="callout-badge">#${escHtml(calloutStr)}</span>
-            <span style="font-family:var(--font-mono); font-weight:800; font-size:13px; color:var(--amber-400);">${escHtml(cod)}</span>
-            <span style="font-size:12px; color:#f8fafc; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:290px;">${escHtml(nom)}</span>
-            <span style="font-size:11px; color:var(--text-muted);">Cant: <b style="color:#fff;">${escHtml(cant)}</b></span>
+            <span style="font-family:var(--font-mono); font-weight:800; font-size:13px; color:#fbbf24;">${escHtml(cod)}</span>
+            <span style="font-size:12px; color:#f8fafc; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:270px;">${escHtml(nom)}</span>
+            <span style="font-size:11px; color:#94a3b8;">Cant: <b style="color:#fff;">${escHtml(cant)}</b></span>
             ${selectorInstancias}
             ${btnVariantes}
         </div>
@@ -1435,4 +1525,117 @@ function cerrarLightbox() {
     if (modal) modal.classList.remove('active');
     const img = document.getElementById('lightbox-img');
     if (img) img.removeAttribute('src');
+}
+
+// ---------- MODAL DE MATRIZ DE COMPATIBILIDAD CRUZADA Y VARIANTES OEM ----------
+async function abrirModalCompatibilidad(codigo) {
+    const modal = document.getElementById('modal-compatibilidad');
+    const sub = document.getElementById('compat-subtitulo');
+    const body = document.getElementById('compat-body');
+    if (!modal || !body) return;
+
+    if (sub) sub.textContent = codigo;
+    body.innerHTML = '<div class="placeholder-box">Consultando compatibilidad cruzada en toda la flota FOTON...</div>';
+    modal.classList.add('active');
+
+    try {
+        const res = await fetch(`/api/compatibilidad/${encodeURIComponent(codigo)}`);
+        const d = await res.json();
+        if (!res.ok || d.error) {
+            body.innerHTML = `<div class="placeholder-box">${escHtml(d.error || 'No se pudo consultar compatibilidad.')}</div>`;
+            return;
+        }
+        if (sub) sub.textContent = `${d.codigo} · ${d.nombre || ''}`;
+
+        const kpisHtml = `
+            <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:14px;">
+                <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:7px; padding:10px 12px;">
+                    <div style="font-size:10.5px; color:var(--text-muted); text-transform:uppercase;">Modelos Comerciales</div>
+                    <div style="font-size:20px; font-weight:800; color:var(--amber-400); font-family:var(--font-mono);">${d.total_modelos}</div>
+                </div>
+                <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:7px; padding:10px 12px;">
+                    <div style="font-size:10.5px; color:var(--text-muted); text-transform:uppercase;">Plataformas Técnicas</div>
+                    <div style="font-size:20px; font-weight:800; color:#60a5fa; font-family:var(--font-mono);">${d.total_plataformas}</div>
+                </div>
+                <div style="background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:7px; padding:10px 12px;">
+                    <div style="font-size:10.5px; color:var(--text-muted); text-transform:uppercase;">Unidades VIN Compatibles</div>
+                    <div style="font-size:20px; font-weight:800; color:var(--emerald-500); font-family:var(--font-mono);">${Number(d.total_vins || 0).toLocaleString()}</div>
+                </div>
+            </div>
+        `;
+
+        let variantesHtml = '';
+        if (d.variantes_mismo_globo && d.variantes_mismo_globo.length) {
+            variantesHtml = `
+                <div style="margin-bottom:16px; border:1px solid rgba(245,158,11,0.35); border-radius:8px; overflow:hidden;">
+                    <div style="background:rgba(245,158,11,0.12); padding:8px 12px; font-size:11.5px; font-weight:700; color:var(--amber-400);">
+                        🔁 Códigos Hermanos / Variantes en la misma posición del plano (${d.variantes_mismo_globo.length})
+                    </div>
+                    <table class="table-enterprise">
+                        <thead>
+                            <tr>
+                                <th style="width:12%;">Foto</th>
+                                <th style="width:14%;">Globo</th>
+                                <th style="width:28%;">Código Variante</th>
+                                <th style="width:34%;">Descripción</th>
+                                <th style="width:12%; text-align:center;">Ver</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${d.variantes_mismo_globo.map(v => `
+                                <tr onclick="cerrarModalCompatibilidad(); mostrarDetalle('${escHtml(v.codigo_parte)}')">
+                                    <td>${v.foto_url ? `<img src="${escHtml(v.foto_url)}" style="width:32px; height:32px; object-fit:contain; background:#fff; border-radius:4px;">` : '<span style="font-size:10px; color:var(--text-muted);">OEM</span>'}</td>
+                                    <td><span class="callout-badge">#${escHtml(v.globo)}</span></td>
+                                    <td style="font-family:var(--font-mono); font-weight:700; color:var(--amber-400);">${escHtml(v.codigo_parte)}</td>
+                                    <td>${escHtml(v.nombre)}</td>
+                                    <td style="text-align:center;"><button type="button" class="btn-copy">Ficha ↗</button></td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            `;
+        }
+
+        const tablaPlat = (d.plataformas && d.plataformas.length) ? `
+            <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase; margin-bottom:6px;">
+                Modelos y Series BJ donde aplica este código OEM
+            </div>
+            <table class="table-enterprise">
+                <thead>
+                    <tr>
+                        <th>Modelo Comercial</th>
+                        <th>Serie BJ</th>
+                        <th>Plataforma</th>
+                        <th>Sistema</th>
+                        <th>Flota</th>
+                        <th style="text-align:center;">Acción</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${d.plataformas.map(pl => `
+                        <tr>
+                            <td style="font-weight:700; color:var(--text-primary);">${escHtml(pl.comercial)}</td>
+                            <td>${pl.modelo_bj ? `<span class="vspec-bj">${escHtml(pl.modelo_bj)}</span>` : '—'}</td>
+                            <td style="font-family:var(--font-mono); font-size:11px;">${escHtml(pl.codigo_vehiculo)}</td>
+                            <td style="font-size:11px; color:var(--text-secondary);">${escHtml(pl.rama)}</td>
+                            <td style="font-family:var(--font-mono); font-weight:700;">${Number(pl.n_vins || 0).toLocaleString()}</td>
+                            <td style="text-align:center;">
+                                ${pl.vin_ejemplo ? `<button type="button" class="btn-action-primary" style="padding:4px 9px;" onclick="cerrarModalCompatibilidad(); cargarVinDirecto('${escHtml(pl.vin_ejemplo)}', true)">Abrir Modelo</button>` : '—'}
+                            </td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        ` : '<div class="placeholder-box">Sin registros adicionales de plataformas.</div>';
+
+        body.innerHTML = kpisHtml + variantesHtml + tablaPlat;
+    } catch (e) {
+        body.innerHTML = `<div class="placeholder-box">Error de red al cargar matriz de compatibilidad.</div>`;
+    }
+}
+
+function cerrarModalCompatibilidad() {
+    const modal = document.getElementById('modal-compatibilidad');
+    if (modal) modal.classList.remove('active');
 }

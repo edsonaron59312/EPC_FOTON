@@ -8,9 +8,28 @@ let parteActiva = null;
 let vehiculoInfoActual = null;
 let arbolActual = null;
 let modoActual = 'arbol';
+let modoCatalogoVista = localStorage.getItem('foton_vista_epc') || 'mosaico';
+let rutaMosaicoIndices = [];
 let inventarioVins = [];
 let buscarTimeout = null;
 let busquedaGeneralTimeout = null;
+
+function toggleSidebarFlota() {
+    document.body.classList.toggle('sidebar-collapsed');
+}
+
+function aplicarTemaVisual(tema) {
+    const esClaro = tema === 'light';
+    document.body.classList.toggle('theme-light', esClaro);
+    const btn = document.getElementById('btn-tema-toggle');
+    if (btn) btn.textContent = esClaro ? '🌙 Oscuro' : '☀️ Claro';
+}
+
+function toggleTemaVisual() {
+    const nuevo = document.body.classList.contains('theme-light') ? 'dark' : 'light';
+    localStorage.setItem('foton_tema', nuevo);
+    aplicarTemaVisual(nuevo);
+}
 
 function escHtml(str) {
     return String(str == null ? '' : str).replace(/[&<>"']/g, c => ({
@@ -164,8 +183,13 @@ function cambiarTab(modo) {
     const pane = document.getElementById(`pane-${modo}`);
     if (pane) pane.classList.add('active');
 
+    const ctrlsEpc = document.getElementById('controles-vista-epc');
+    if (ctrlsEpc) ctrlsEpc.style.display = modo === 'arbol' ? 'flex' : 'none';
+
     if (modo === 'arbol') renderizarArbol();
-    else if (modo === 'lista') renderizarListaVin();
+    else if (modo === 'kits') {
+        if (typeof cargarYRenderizarKitsVehiculo === 'function') cargarYRenderizarKitsVehiculo();
+    } else if (modo === 'lista') renderizarListaVin();
     else if (modo === 'buscar') {
         if (!window._busquedaFiltrosInit) {
             inicializarFiltrosBusqueda();
