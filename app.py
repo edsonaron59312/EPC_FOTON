@@ -336,12 +336,12 @@ def extraer_bom_de_xml_foton(xml_source, view_filtro=""):
 
 
 def _normalizar_lista_bom(rows_dict: list[dict], con_foto: set[str] | None = None, cur=None) -> list[dict]:
-    mapa_fotos = {}
+    mapa_fotos: dict[str, list[str]] = {}
     if cur is not None and rows_dict and tabla_existe(cur, "fotos_partes_galeria"):
         cods = list({(r.get('codigo_parte') or r.get('codigo') or '').strip() for r in rows_dict if (r.get('codigo_parte') or r.get('codigo'))})
         if cods:
             cur.execute("""
-                SELECT DISTINCT ON (codigo_parte) codigo_parte, ruta_foto, codigo_vehiculo
+                SELECT codigo_parte, ruta_foto, codigo_vehiculo
                 FROM fotos_partes_galeria
                 WHERE codigo_parte = ANY(%s)
                 ORDER BY codigo_parte, indice_foto
@@ -358,10 +358,13 @@ def _normalizar_lista_bom(rows_dict: list[dict], con_foto: set[str] | None = Non
                 partes_r = ruta.split('/')
                 nombre_f = partes_r[-1]
                 if usar_cdn_directa:
-                    mapa_fotos[rf['codigo_parte']] = _url_supabase_public(f"fotos_unicas/{Path(nombre_f).stem}.webp")
+                    url_f = _url_supabase_public(f"fotos_unicas/{Path(nombre_f).stem}.webp")
                 else:
                     carpeta_r = partes_r[-2] if len(partes_r) >= 2 else (rf['codigo_vehiculo'] or 'general')
-                    mapa_fotos[rf['codigo_parte']] = f"/fotos/{carpeta_r}/{nombre_f}"
+                    url_f = f"/fotos/{carpeta_r}/{nombre_f}"
+                lista_cod = mapa_fotos.setdefault(rf['codigo_parte'], [])
+                if url_f not in lista_cod and len(lista_cod) < 8:
+                    lista_cod.append(url_f)
 
     salida = []
     for r in rows_dict:
@@ -376,7 +379,8 @@ def _normalizar_lista_bom(rows_dict: list[dict], con_foto: set[str] | None = Non
         else:
             view_str = str(v_raw)
             vistas_list = [x.strip() for x in view_str.split(",") if x.strip()] or ['view_0']
-        f_url = mapa_fotos.get(cod, '')
+        galeria_urls = mapa_fotos.get(cod, [])
+        f_url = galeria_urls[0] if galeria_urls else ''
         salida.append({
             'callout': callout,
             'globo': callout,
@@ -392,6 +396,7 @@ def _normalizar_lista_bom(rows_dict: list[dict], con_foto: set[str] | None = Non
             'vistas': vistas_list,
             'tiene_foto': bool(f_url or (con_foto and cod in con_foto)),
             'foto_url': f_url,
+            'fotos_urls': galeria_urls,
         })
     return salida
 

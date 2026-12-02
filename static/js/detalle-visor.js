@@ -327,6 +327,13 @@ async function mostrarDetalle(codigo) {
         const p = await res.json();
         if (reqToken !== _detalleReqToken) return;
         const bomData = p.bom || [];
+        window._bomDetalleActual = bomData;
+        window._fichaFotosActual = {
+            urls: p.imagen_urls || [],
+            codigo: p.codigo,
+            nombre: (p.nombres && p.nombres[0]) || 'Repuesto FOTON',
+            callout: p.callout_pieza || ''
+        };
         const nombrePrincipal = (p.nombres && p.nombres[0]) || 'Repuesto FOTON';
         const codPlano = p.subgrupo_codigo || p.codigo;
         const calloutPieza = p.callout_pieza || '';
@@ -369,7 +376,7 @@ async function mostrarDetalle(codigo) {
                         <span>Galería Fotográfica Oficial</span>
                         <span style="color:var(--amber-400); font-family:var(--font-mono);">${p.imagen_urls.length} foto${p.imagen_urls.length === 1 ? '' : 's'}</span>
                     </div>
-                    <div class="photo-main-frame" id="galeria-main-wrap" onclick="abrirLightbox(document.getElementById('galeria-main-img').src)">
+                    <div class="photo-main-frame" id="galeria-main-wrap" onclick="abrirLightboxFichaActual()">
                         <img id="galeria-main-img" src="${escHtml(p.imagen_urls[0])}" alt="Foto de pieza">
                     </div>
                     <div class="photo-carousel">
@@ -427,24 +434,33 @@ async function mostrarDetalle(codigo) {
                     <table class="table-enterprise">
                         <thead>
                             <tr>
-                                <th style="width:18%;"># Globo</th>
-                                <th style="width:36%;">Código OEM</th>
-                                <th style="width:36%;">Nombre de Parte</th>
+                                <th style="width:15%;"># Globo</th>
+                                <th style="width:14%;">Foto</th>
+                                <th style="width:31%;">Código OEM</th>
+                                <th style="width:30%;">Nombre de Parte</th>
                                 <th style="width:10%; text-align:center;">+</th>
                             </tr>
                         </thead>
                         <tbody>
-                            ${bomData.map(b => {
+                            ${bomData.map((b, bIdx) => {
                                 const esActual = (b.codigo_parte || '').toUpperCase() === p.codigo.toUpperCase();
+                                const fList = (b.fotos_urls && b.fotos_urls.length) ? b.fotos_urls : (b.foto_url ? [b.foto_url] : []);
+                                const thumbCelda = fList.length
+                                    ? `<div class="bom-row-thumb-wrap" title="Clic para ampliar foto de ${escHtml(b.codigo_parte)} (${fList.length} foto${fList.length === 1 ? '' : 's'})" onclick="event.stopPropagation(); abrirLightboxBomDetalle(${bIdx})">
+                                           <img src="${escHtml(fList[0])}" loading="lazy" alt="Foto OEM">
+                                           ${fList.length > 1 ? `<span class="bom-row-thumb-count">${fList.length}</span>` : ''}
+                                       </div>`
+                                    : `<span class="bom-row-no-photo" title="Sin fotografía registrada">—</span>`;
                                 return `
                                     <tr class="${esActual ? 'selected-bom-row' : ''}" onclick="mostrarDetalle('${escHtml(b.codigo_parte)}')">
                                         <td>
                                             <span class="callout-badge" title="Ver este globo en el plano" onclick="event.stopPropagation(); abrirModalC3DConHojas('${escHtml(codPlano)}', '${escHtml(b.callout)}', '${escHtml((b.vistas && b.vistas[0]) || b.view_id || '')}', '${escHtml(b.codigo_parte)}')">${escHtml(b.callout)}</span>
                                         </td>
+                                        <td>${thumbCelda}</td>
                                         <td style="font-family:var(--font-mono); font-weight:600; color:var(--amber-400);">${escHtml(b.codigo_parte)}</td>
                                         <td style="font-size:11.5px;">${escHtml(b.nombre_parte)}</td>
                                         <td style="text-align:center;">
-                                            <button class="btn-copy" style="padding:1px 6px; color:var(--amber-400);" data-cod="${escHtml(b.codigo_parte)}" data-nom="${escHtml(b.nombre_parte)}" data-cant="${escHtml(b.cantidad || '1')}" onclick="event.stopPropagation(); agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant)">+</button>
+                                            <button class="btn-copy" style="padding:1px 6px; color:var(--amber-400);" data-cod="${escHtml(b.codigo_parte)}" data-nom="${escHtml(b.nombre_parte)}" data-cant="${escHtml(b.cantidad || '1')}" data-foto="${escHtml(fList[0] || '')}" onclick="event.stopPropagation(); agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant, null, this.dataset.foto)">+</button>
                                         </td>
                                     </tr>
                                 `;
@@ -837,8 +853,10 @@ async function abrirModalC3DConHojas(codigoSubgrupo, calloutInicial = '', viewIn
     instanciaCalloutIdx = 0;
 
     $('#modal-c3d-titulo').textContent = `Plano de Despiece · ${codigoSubgrupo}`;
-    $('#modal-bom-tbody').innerHTML = '<tr><td colspan="4" class="placeholder-box">Cargando piezas...</td></tr>';
+    $('#modal-bom-tbody').innerHTML = '<tr><td colspan="5" class="placeholder-box">Cargando piezas...</td></tr>';
     $('#modal-sheet-wrap').style.display = 'none';
+    const stripEl0 = $('#modal-bom-photo-strip');
+    if (stripEl0) stripEl0.style.display = 'none';
     const statsPill = $('#modal-c3d-stats-pill');
     if (statsPill) statsPill.style.display = 'none';
     const buscadorInput = $('#modal-bom-search');
@@ -899,6 +917,8 @@ function navegarHojaDelta(delta) {
 function ocultarHudYTooltipSvg() {
     const hud = $('#svg-selected-hud');
     if (hud) hud.style.display = 'none';
+    const pCard = $('#svg-photo-card');
+    if (pCard) pCard.style.display = 'none';
     const tt = $('#svg-hover-tooltip');
     if (tt) tt.style.display = 'none';
     const btnRec = $('#btn-svg-recentrar');
@@ -921,7 +941,7 @@ async function cargarHojaEnModal(indice, calloutPreseleccion = '', codigoOemPref
     const wrapper = $('#modal-svg-wrapper');
     wrapper.querySelectorAll('svg, .placeholder-box').forEach(s => s.remove());
     wrapper.insertAdjacentHTML('beforeend', '<div class="placeholder-box" style="color:#334155;">Cargando lámina vectorial...</div>');
-    $('#modal-bom-tbody').innerHTML = '<tr><td colspan="4" class="placeholder-box">Cargando piezas de la lámina...</td></tr>';
+    $('#modal-bom-tbody').innerHTML = '<tr><td colspan="5" class="placeholder-box">Cargando piezas de la lámina...</td></tr>';
 
     try {
         const viewParam = encodeURIComponent(hoja.view_id || '');
@@ -949,10 +969,13 @@ async function cargarHojaEnModal(indice, calloutPreseleccion = '', codigoOemPref
         bomLaminaActual = dataBom.bom || [];
         const statsPill = $('#modal-c3d-stats-pill');
         if (statsPill) {
-            statsPill.textContent = `🎯 ${mapaHotspotsActual.size} globos interactivos`;
-            statsPill.style.display = mapaHotspotsActual.size > 0 ? 'inline-block' : 'none';
+            const conFotoLamina = bomLaminaActual.filter(b => b.foto_url || (b.fotos_urls && b.fotos_urls.length)).length;
+            const extraFotoTxt = conFotoLamina > 0 ? ` · 📸 ${conFotoLamina} con foto` : '';
+            statsPill.textContent = `🎯 ${mapaHotspotsActual.size} globos interactivos${extraFotoTxt}`;
+            statsPill.style.display = (mapaHotspotsActual.size > 0 || conFotoLamina > 0) ? 'inline-block' : 'none';
         }
 
+        renderizarTiraFotosBomModal();
         renderizarTablaBomModal();
 
         if (calloutPreseleccion || codigoOemPreferido) {
@@ -995,8 +1018,39 @@ async function cargarHojaEnModal(indice, calloutPreseleccion = '', codigoOemPref
         }
     } catch (e) {
         console.error('Error cargando hoja y tabla:', e);
-        $('#modal-bom-tbody').innerHTML = '<tr><td colspan="4" class="placeholder-box">Error al cargar piezas.</td></tr>';
+        $('#modal-bom-tbody').innerHTML = '<tr><td colspan="5" class="placeholder-box">Error al cargar piezas.</td></tr>';
     }
+}
+
+function renderizarTiraFotosBomModal() {
+    const strip = $('#modal-bom-photo-strip');
+    if (!strip) return;
+    const itemsConFoto = bomLaminaActual
+        .map((b, idx) => ({ b, idx }))
+        .filter(x => (x.b.fotos_urls && x.b.fotos_urls.length) || x.b.foto_url);
+
+    if (!itemsConFoto.length) {
+        strip.style.display = 'none';
+        strip.innerHTML = '';
+        return;
+    }
+
+    strip.style.display = 'flex';
+    strip.innerHTML = itemsConFoto.map(({ b, idx }) => {
+        const u0 = (b.fotos_urls && b.fotos_urls[0]) || b.foto_url;
+        const cStr = String(b.callout || '').trim();
+        return `
+            <div class="bom-strip-item" id="bom-strip-idx-${idx}" data-row-idx="${idx}"
+                 title="Globo #${escHtml(cStr)} · ${escHtml(b.codigo_parte)} — ${escHtml(b.nombre_parte)} (clic para ubicar, doble clic para zoom)"
+                 onclick="resaltarDesdeTabla('${escHtml(cStr)}', ${idx}, true)"
+                 ondblclick="event.stopPropagation(); abrirLightboxPiezaModal(${idx})">
+                <div class="strip-img-box">
+                    <img src="${escHtml(u0)}" loading="lazy" alt="OEM">
+                </div>
+                <span class="strip-lbl">#${escHtml(cStr)}</span>
+            </div>
+        `;
+    }).join('');
 }
 
 async function _buscarIndiceHojaConCallout(calloutNorm, excluirIdx) {
@@ -1029,7 +1083,7 @@ function renderizarTablaBomModal() {
     const qNorm = qRaw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 
     if (!bomLaminaActual.length) {
-        tbody.innerHTML = '<tr><td colspan="4" class="placeholder-box">No se encontraron piezas registradas para esta lámina.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="placeholder-box">No se encontraron piezas registradas para esta lámina.</td></tr>';
         if (statusEl) statusEl.innerHTML = '<span>0 piezas en esta lámina</span>';
         return;
     }
@@ -1043,6 +1097,7 @@ function renderizarTablaBomModal() {
         const cod = String(b.codigo_parte || '').trim();
         const nom = String(b.nombre_parte || '').trim();
         const tieneHotspot = mapaHotspotsActual.has(cNorm);
+        const fList = (b.fotos_urls && b.fotos_urls.length) ? b.fotos_urls : (b.foto_url ? [b.foto_url] : []);
 
         let pasaFiltro = true;
         if (qRaw) {
@@ -1064,24 +1119,32 @@ function renderizarTablaBomModal() {
             ? `Globo #${cStr} ubicado en plano (clic para enfocar)`
             : `Ítem #${cStr} sin globo dibujado en esta lámina`;
 
+        const celdaFoto = fList.length
+            ? `<div class="bom-row-thumb-wrap" title="🔍 Clic para ver en grande (${fList.length} foto${fList.length === 1 ? '' : 's'})" onclick="event.stopPropagation(); abrirLightboxPiezaModal(${idx})">
+                   <img src="${escHtml(fList[0])}" loading="lazy" alt="Foto OEM">
+                   ${fList.length > 1 ? `<span class="bom-row-thumb-count">${fList.length}</span>` : ''}
+               </div>`
+            : `<span class="bom-row-no-photo" title="Sin foto registrada">—</span>`;
+
         return `
             <tr id="bom-row-idx-${idx}" data-row-idx="${idx}" data-callout-norm="${escHtml(cNorm)}" onclick="resaltarDesdeTabla('${escHtml(cStr)}', ${idx}, true)">
                 <td><span class="${badgeCls}" title="${escHtml(badgeTitle)}">${tieneHotspot ? '' : '○ '}${escHtml(cStr)}</span></td>
+                <td>${celdaFoto}</td>
                 <td style="font-family:var(--font-mono); font-weight:600; color:var(--amber-400);">
                     ${escHtml(cod)}
-                    <button class="btn-copy" style="margin-left:5px; padding:1px 5px; font-size:9.5px;" title="Abrir ficha técnica y fotos" onclick="event.stopPropagation(); cerrarModalC3D(); mostrarDetalle('${escHtml(cod)}')">Ficha ↗</button>
+                    <button class="btn-copy" style="margin-left:5px; padding:1px 5px; font-size:9.5px;" title="Abrir ficha técnica completa" onclick="event.stopPropagation(); cerrarModalC3D(); mostrarDetalle('${escHtml(cod)}')">Ficha ↗</button>
                 </td>
                 <td>${escHtml(nom)}</td>
                 <td style="white-space:nowrap;">
                     ${escHtml(b.cantidad || 1)}
-                    <button class="btn-copy" style="margin-left:4px; padding:1px 5px; font-size:10px; color:var(--amber-400);" title="Agregar a Lista de Pedido" data-cod="${escHtml(cod)}" data-nom="${escHtml(nom)}" data-cant="${escHtml(b.cantidad || 1)}" onclick="event.stopPropagation(); agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant)">+</button>
+                    <button class="btn-copy" style="margin-left:4px; padding:1px 5px; font-size:10px; color:var(--amber-400);" title="Agregar a Proforma" data-cod="${escHtml(cod)}" data-nom="${escHtml(nom)}" data-cant="${escHtml(b.cantidad || 1)}" data-foto="${escHtml(fList[0] || '')}" onclick="event.stopPropagation(); agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant, null, this.dataset.foto)">+</button>
                 </td>
             </tr>
         `;
     }).join('');
 
     if (visibles === 0) {
-        tbody.innerHTML = `<tr><td colspan="4" class="placeholder-box">Ninguna pieza de esta lámina coincide con «${escHtml(qRaw)}».</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" class="placeholder-box">Ninguna pieza de esta lámina coincide con «${escHtml(qRaw)}».</td></tr>`;
     }
 
     if (statusEl) {
@@ -1176,9 +1239,15 @@ function _marcarFilasSeleccionadas(cNorm, rowIdxPreferido, hacerScroll = true) {
     $$('#modal-bom-tbody tr').forEach(r => {
         r.classList.remove('selected-bom-row', 'secondary-bom-match');
     });
+    $$('#modal-bom-photo-strip .bom-strip-item').forEach(s => s.classList.remove('active'));
     let filaPrincipal = null;
     if (rowIdxPreferido >= 0) {
         filaPrincipal = document.getElementById(`bom-row-idx-${rowIdxPreferido}`);
+        const stripItem = document.getElementById(`bom-strip-idx-${rowIdxPreferido}`);
+        if (stripItem) {
+            stripItem.classList.add('active');
+            stripItem.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+        }
     }
     $$('#modal-bom-tbody tr[data-callout-norm]').forEach(tr => {
         if (tr.dataset.calloutNorm === cNorm) {
@@ -1330,13 +1399,16 @@ function dibujarRadarCadEnSvg(svg, puntos, idxFoco, etiquetaGlobo) {
 
 function actualizarHudSeleccionado(calloutStr, rowIdx, instActual, instTotal) {
     const hud = $('#svg-selected-hud');
+    const pCard = $('#svg-photo-card');
     if (!hud) return;
-    const item = rowIdx >= 0 ? bomLaminaActual[rowIdx] : bomLaminaActual.find(b => _normCallout(b.callout) === _normCallout(calloutStr));
+    const idxReal = rowIdx >= 0 ? rowIdx : bomLaminaActual.findIndex(b => _normCallout(b.callout) === _normCallout(calloutStr));
+    const item = idxReal >= 0 ? bomLaminaActual[idxReal] : null;
     const variantesMismoGlobo = bomLaminaActual
         .map((b, idx) => ({ b, idx }))
         .filter(x => _normCallout(x.b.callout) === _normCallout(calloutStr));
 
     if (!item) {
+        if (pCard) pCard.style.display = 'none';
         hud.style.display = 'flex';
         hud.innerHTML = `
             <div>
@@ -1350,13 +1422,44 @@ function actualizarHudSeleccionado(calloutStr, rowIdx, instActual, instTotal) {
     const cod = item.codigo_parte || '';
     const nom = item.nombre_parte || '';
     const cant = item.cantidad || '1';
-    const fotoUrl = item.foto_url || '';
+    const fotosLista = (item.fotos_urls && item.fotos_urls.length) ? item.fotos_urls : (item.foto_url ? [item.foto_url] : []);
+    const fotoUrl = fotosLista[0] || '';
+
+    // Tarjeta fotográfica flotante en la esquina superior derecha del plano C3D
+    if (pCard) {
+        if (fotosLista.length) {
+            pCard.style.display = 'block';
+            pCard.innerHTML = `
+                <div class="svg-photo-card-head">
+                    <span><b style="color:var(--amber-400);">#${escHtml(calloutStr)}</b> · <span style="font-family:var(--font-mono);">${escHtml(cod)}</span></span>
+                    <span style="color:#94a3b8; font-family:var(--font-mono);">${fotosLista.length} foto${fotosLista.length === 1 ? '' : 's'}</span>
+                </div>
+                <div class="svg-photo-card-frame" onclick="abrirLightboxPiezaModal(${idxReal}, Number(this.dataset.fotoIdx || 0))" id="svg-photo-card-main-wrap" data-foto-idx="0" title="Clic para abrir foto en alta resolución">
+                    <img id="svg-photo-card-main-img" src="${escHtml(fotoUrl)}" alt="Foto OEM">
+                    <span class="svg-photo-zoom-pill">🔍 Clic ampliar</span>
+                </div>
+                ${fotosLista.length > 1 ? `
+                    <div class="svg-photo-card-thumbs">
+                        ${fotosLista.map((u, fIdx) => `
+                            <img src="${escHtml(u)}" class="${fIdx === 0 ? 'active' : ''}" alt=" ángulo ${fIdx + 1}"
+                                 onclick="event.stopPropagation(); cambiarFotoTarjetaPlano(this, '${escHtml(u)}', ${fIdx})"
+                                 ondblclick="event.stopPropagation(); abrirLightboxPiezaModal(${idxReal}, ${fIdx})"
+                                 title="Vista ${fIdx + 1} (doble clic para zoom)">
+                        `).join('')}
+                    </div>
+                ` : ''}
+            `;
+        } else {
+            pCard.style.display = 'none';
+            pCard.innerHTML = '';
+        }
+    }
 
     const selectorInstancias = instTotal > 1
-        ? `<button class="btn-copy" style="padding:2px 7px; font-size:10.5px; color:var(--amber-400); border-color:rgba(245,158,11,0.45);" onclick="resaltarDesdeTabla('${escHtml(calloutStr)}', ${rowIdx}, true)" title="Este globo aparece ${instTotal} veces en el plano. Clic para ir al siguiente.">🎯 Ubicación ${instActual}/${instTotal} ↻</button>`
+        ? `<button class="btn-copy" style="padding:2px 7px; font-size:10.5px; color:var(--amber-400); border-color:rgba(245,158,11,0.45);" onclick="resaltarDesdeTabla('${escHtml(calloutStr)}', ${idxReal}, true)" title="Este globo aparece ${instTotal} veces en el plano. Clic para ir al siguiente.">🎯 Ubicación ${instActual}/${instTotal} ↻</button>`
         : (instTotal === 0 ? `<span style="font-size:10.5px; color:#fca5a5;">○ Sin globo dibujado en esta vista</span>` : '');
 
-    const posVar = variantesMismoGlobo.findIndex(x => x.idx === rowIdx);
+    const posVar = variantesMismoGlobo.findIndex(x => x.idx === idxReal);
     const nextVarIdx = variantesMismoGlobo.length > 1 ? variantesMismoGlobo[(posVar + 1) % variantesMismoGlobo.length].idx : -1;
     const btnVariantes = variantesMismoGlobo.length > 1
         ? `<button class="btn-copy" style="padding:2px 7px; font-size:10.5px;" onclick="resaltarDesdeTabla('${escHtml(calloutStr)}', ${nextVarIdx}, false)" title="Cambiar entre variantes OEM que comparten este globo">Variante ${(posVar >= 0 ? posVar + 1 : 1)}/${variantesMismoGlobo.length} ⇄</button>`
@@ -1365,7 +1468,7 @@ function actualizarHudSeleccionado(calloutStr, rowIdx, instActual, instTotal) {
     hud.style.display = 'flex';
     hud.innerHTML = `
         <div style="display:flex; align-items:center; gap:9px; min-width:0; flex-wrap:wrap;">
-            ${fotoUrl ? `<img class="hud-part-photo" src="${escHtml(fotoUrl)}" alt="Foto OEM" title="Clic para ampliar foto real del repuesto" onclick="abrirLightbox('${escHtml(fotoUrl)}')">` : ''}
+            ${fotoUrl ? `<img class="hud-part-photo" src="${escHtml(fotoUrl)}" alt="Foto OEM" title="🔍 Clic para ver galería fotográfica en grande" onclick="abrirLightboxPiezaModal(${idxReal}, 0)">` : ''}
             <span class="callout-badge">#${escHtml(calloutStr)}</span>
             <span style="font-family:var(--font-mono); font-weight:800; font-size:13px; color:#fbbf24;">${escHtml(cod)}</span>
             <span style="font-size:12px; color:#f8fafc; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:270px;">${escHtml(nom)}</span>
@@ -1374,11 +1477,21 @@ function actualizarHudSeleccionado(calloutStr, rowIdx, instActual, instTotal) {
             ${btnVariantes}
         </div>
         <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+            ${fotoUrl ? `<button class="btn-copy" style="color:#fbbf24; border-color:rgba(245,158,11,0.45);" onclick="abrirLightboxPiezaModal(${idxReal}, 0)">🔍 Zoom Foto</button>` : ''}
             <button class="btn-copy" onclick="copiarTextoSeguro('${escHtml(cod)}', 'Código OEM copiado')">Copiar</button>
-            <button class="btn-copy" style="color:#93c5fd; border-color:rgba(59,130,246,0.4);" onclick="cerrarModalC3D(); mostrarDetalle('${escHtml(cod)}')">Ficha y Foto ↗</button>
-            <button class="btn-action-primary" style="padding:5px 10px;" data-cod="${escHtml(cod)}" data-nom="${escHtml(nom)}" data-cant="${escHtml(cant)}" onclick="agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant)">+ Pedido</button>
+            <button class="btn-copy" style="color:#93c5fd; border-color:rgba(59,130,246,0.4);" onclick="cerrarModalC3D(); mostrarDetalle('${escHtml(cod)}')">Ficha ↗</button>
+            <button class="btn-action-primary" style="padding:5px 10px;" data-cod="${escHtml(cod)}" data-nom="${escHtml(nom)}" data-cant="${escHtml(cant)}" data-foto="${escHtml(fotoUrl)}" onclick="agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant, null, this.dataset.foto)">+ Pedido</button>
         </div>
     `;
+}
+
+function cambiarFotoTarjetaPlano(thumbEl, url, idx) {
+    const img = document.getElementById('svg-photo-card-main-img');
+    const wrap = document.getElementById('svg-photo-card-main-wrap');
+    if (img) img.src = url;
+    if (wrap) wrap.dataset.fotoIdx = String(idx);
+    $$('#svg-photo-card .svg-photo-card-thumbs img').forEach(t => t.classList.remove('active'));
+    if (thumbEl) thumbEl.classList.add('active');
 }
 
 function centrarCamaraEnPuntoViewBox(svg, targetVbX, targetVbY, escalaDeseada = 2.15) {
@@ -1440,7 +1553,16 @@ function vincularEventosSvg(svg) {
                     if (coincidencias.length) {
                         const p0 = coincidencias[0];
                         const extra = coincidencias.length > 1 ? ` <span style="color:#93c5fd;">(+${coincidencias.length - 1} var.)</span>` : '';
-                        tooltip.innerHTML = `<span class="callout-badge" style="padding:1px 5px; font-size:10px;">#${escHtml(p0.callout)}</span> <strong style="color:var(--amber-400); font-family:var(--font-mono); margin-left:4px;">${escHtml(p0.codigo_parte)}</strong>${extra}<div style="color:#e2e8f0; margin-top:2px;">${escHtml(p0.nombre_parte)}</div>`;
+                        const f0 = (p0.fotos_urls && p0.fotos_urls[0]) || p0.foto_url || '';
+                        tooltip.innerHTML = `
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                ${f0 ? `<img src="${escHtml(f0)}" style="width:42px; height:42px; object-fit:contain; background:#fff; border-radius:5px; border:1px solid var(--amber-500); flex-shrink:0;" alt="OEM">` : ''}
+                                <div style="min-width:0;">
+                                    <div><span class="callout-badge" style="padding:1px 5px; font-size:10px;">#${escHtml(p0.callout)}</span> <strong style="color:var(--amber-400); font-family:var(--font-mono); margin-left:4px;">${escHtml(p0.codigo_parte)}</strong>${extra}</div>
+                                    <div style="color:#e2e8f0; margin-top:2px;">${escHtml(p0.nombre_parte)}</div>
+                                </div>
+                            </div>
+                        `;
                     } else {
                         tooltip.innerHTML = `<span class="callout-badge" style="padding:1px 5px; font-size:10px;">Globo #${escHtml(cNorm)}</span> <span style="margin-left:5px; color:#cbd5e1;">Clic para seleccionar</span>`;
                     }
@@ -1481,7 +1603,7 @@ function vincularEventosSvg(svg) {
     });
 
     wrapper.onmousedown = e => {
-        if (e.target.closest('.svg-zoom-controls, .svg-selected-hud, button')) return;
+        if (e.target.closest('.svg-zoom-controls, .svg-selected-hud, .svg-photo-card, button')) return;
         isPanning = true;
         _panMoved = false;
         _downClientX = e.clientX;
@@ -1506,7 +1628,7 @@ function vincularEventosSvg(svg) {
     };
 
     wrapper.ondblclick = e => {
-        if (e.target.closest('.svg-zoom-controls, .svg-selected-hud, a, text, tspan')) return;
+        if (e.target.closest('.svg-zoom-controls, .svg-selected-hud, .svg-photo-card, a, text, tspan')) return;
         resetZoomSvg(false);
     };
 
@@ -1586,6 +1708,8 @@ function cerrarModalC3D() {
 
 // Atajos de teclado globales cuando el modal C3D está activo (↑/↓ navegar piezas, +/-/0 zoom, Esc cerrar)
 document.addEventListener('keydown', ev => {
+    const lb = document.getElementById('lightbox-modal');
+    if (lb && lb.classList.contains('active')) return;
     const modal = document.getElementById('modal-c3d');
     if (!modal || !modal.classList.contains('active')) return;
     const tag = (ev.target && ev.target.tagName || '').toUpperCase();
@@ -1612,13 +1736,145 @@ document.addEventListener('keydown', ev => {
     }
 });
 
-function abrirLightbox(url) {
-    if (!url) return;
-    const img = document.getElementById('lightbox-img');
-    img.src = '';
-    img.src = url;
+// ---------- VISOR LIGHTBOX GALERÍA FOTOGRÁFICA HD (CON NAVEGACIÓN Y PEDIDO DIRECTO) ----------
+let _lightboxState = {
+    urls: [],
+    idx: 0,
+    codigo: '',
+    nombre: '',
+    callout: '',
+    cantidad: '1'
+};
+
+function abrirLightbox(urlOrLista, idxInicial = 0, meta = null) {
+    const lista = Array.isArray(urlOrLista) ? urlOrLista.filter(Boolean) : [urlOrLista].filter(Boolean);
+    if (!lista.length) return;
+    const m = meta || {};
+    _lightboxState = {
+        urls: lista,
+        idx: Math.max(0, Math.min(lista.length - 1, parseInt(idxInicial, 10) || 0)),
+        codigo: m.codigo || '',
+        nombre: m.nombre || '',
+        callout: m.callout || '',
+        cantidad: m.cantidad || '1'
+    };
+    _renderLightboxActual();
     document.getElementById('lightbox-modal').classList.add('active');
 }
+
+function abrirLightboxPiezaModal(rowIdx, fotoIdx = 0) {
+    const item = bomLaminaActual[rowIdx];
+    if (!item) return;
+    const lista = (item.fotos_urls && item.fotos_urls.length) ? item.fotos_urls : (item.foto_url ? [item.foto_url] : []);
+    if (!lista.length) return;
+    // También iluminamos su globo en el plano detrás para mantener contexto visual total
+    if (_normCallout(item.callout) !== calloutSeleccionadoActual || filaBomSeleccionadaIdx !== rowIdx) {
+        resaltarDesdeTabla(item.callout, rowIdx, false);
+    }
+    abrirLightbox(lista, fotoIdx, {
+        codigo: item.codigo_parte || '',
+        nombre: item.nombre_parte || '',
+        callout: item.callout || '',
+        cantidad: item.cantidad || '1'
+    });
+}
+
+function abrirLightboxBomDetalle(bIdx) {
+    const listaBom = window._bomDetalleActual || [];
+    const item = listaBom[bIdx];
+    if (!item) return;
+    const lista = (item.fotos_urls && item.fotos_urls.length) ? item.fotos_urls : (item.foto_url ? [item.foto_url] : []);
+    if (!lista.length) return;
+    abrirLightbox(lista, 0, {
+        codigo: item.codigo_parte || '',
+        nombre: item.nombre_parte || '',
+        callout: item.callout || '',
+        cantidad: item.cantidad || '1'
+    });
+}
+
+function abrirLightboxFichaActual() {
+    const f = window._fichaFotosActual;
+    const imgMain = document.getElementById('galeria-main-img');
+    if (!f || !f.urls || !f.urls.length) {
+        if (imgMain && imgMain.src) abrirLightbox(imgMain.src);
+        return;
+    }
+    const idxAct = imgMain ? Math.max(0, f.urls.indexOf(imgMain.src)) : 0;
+    abrirLightbox(f.urls, idxAct, {
+        codigo: f.codigo,
+        nombre: f.nombre,
+        callout: f.callout,
+        cantidad: '1'
+    });
+}
+
+function cambiarFotoLightboxDelta(delta) {
+    if (_lightboxState.urls.length <= 1) return;
+    _lightboxState.idx = (_lightboxState.idx + delta + _lightboxState.urls.length) % _lightboxState.urls.length;
+    _renderLightboxActual();
+}
+
+function seleccionarFotoLightboxIdx(nuevoIdx) {
+    if (nuevoIdx < 0 || nuevoIdx >= _lightboxState.urls.length) return;
+    _lightboxState.idx = nuevoIdx;
+    _renderLightboxActual();
+}
+
+function _renderLightboxActual() {
+    const { urls, idx, codigo, nombre, callout, cantidad } = _lightboxState;
+    const img = document.getElementById('lightbox-img');
+    const cap = document.getElementById('lightbox-caption');
+    const acts = document.getElementById('lightbox-actions');
+    const btnPrev = document.getElementById('lightbox-prev');
+    const btnNext = document.getElementById('lightbox-next');
+    const thumbs = document.getElementById('lightbox-thumbs');
+
+    if (img) img.src = urls[idx] || '';
+
+    if (cap) {
+        if (codigo) {
+            cap.innerHTML = `
+                ${callout ? `<span class="callout-badge">#${escHtml(callout)}</span>` : ''}
+                <span style="font-family:var(--font-mono); font-weight:800; font-size:14px; color:var(--amber-400);">${escHtml(codigo)}</span>
+                <span style="font-weight:600; color:var(--text-primary); font-size:13px;">${escHtml(nombre)}</span>
+                ${urls.length > 1 ? `<span style="font-family:var(--font-mono); font-size:11px; color:var(--text-muted);">(${idx + 1} / ${urls.length} fotos)</span>` : ''}
+            `;
+        } else {
+            cap.innerHTML = `<span style="color:var(--amber-400); font-weight:700;">Fotografía Ampliada HD</span>`;
+        }
+    }
+
+    if (acts) {
+        if (codigo) {
+            acts.innerHTML = `
+                <button type="button" class="btn-copy" onclick="copiarTextoSeguro('${escHtml(codigo)}', 'Código OEM copiado')">Copiar OEM</button>
+                <button type="button" class="btn-action-primary" style="padding:5px 11px;" data-cod="${escHtml(codigo)}" data-nom="${escHtml(nombre)}" data-cant="${escHtml(cantidad)}" data-foto="${escHtml(urls[0] || '')}" onclick="agregarACotizacion(this.dataset.cod, this.dataset.nom, this.dataset.cant, null, this.dataset.foto)">+ Agregar a Proforma</button>
+            `;
+        } else {
+            acts.innerHTML = '';
+        }
+    }
+
+    const multi = urls.length > 1;
+    if (btnPrev) btnPrev.style.display = multi ? 'flex' : 'none';
+    if (btnNext) btnNext.style.display = multi ? 'flex' : 'none';
+
+    if (thumbs) {
+        if (multi) {
+            thumbs.style.display = 'flex';
+            thumbs.innerHTML = urls.map((u, i) => `
+                <div class="lightbox-thumb-item ${i === idx ? 'active' : ''}" onclick="seleccionarFotoLightboxIdx(${i})">
+                    <img src="${escHtml(u)}" alt="Vista ${i + 1}">
+                </div>
+            `).join('');
+        } else {
+            thumbs.style.display = 'none';
+            thumbs.innerHTML = '';
+        }
+    }
+}
+
 function cerrarLightbox() {
     const modal = document.getElementById('lightbox-modal');
     if (modal) modal.classList.remove('active');

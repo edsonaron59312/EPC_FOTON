@@ -1424,12 +1424,27 @@ document.addEventListener('keydown', e => {
         return;
     }
     if (e.key === 'Escape') {
+        const lbModal = document.getElementById('lightbox-modal');
+        if (lbModal && lbModal.classList.contains('active')) {
+            cerrarLightbox();
+            return;
+        }
         cerrarModalC3D();
-        cerrarLightbox();
         if (typeof cerrarModalCompatibilidad === 'function') cerrarModalCompatibilidad();
         if (typeof cerrarOmnibarDropdown === 'function') cerrarOmnibarDropdown();
         const mCot = document.getElementById('modal-cotizacion');
         if (mCot && mCot.style.display === 'flex') mCot.style.display = 'none';
+        return;
+    }
+    const lbActivo = document.getElementById('lightbox-modal');
+    if (lbActivo && lbActivo.classList.contains('active')) {
+        if (e.key === 'ArrowLeft' && typeof cambiarFotoLightboxDelta === 'function') {
+            e.preventDefault();
+            cambiarFotoLightboxDelta(-1);
+        } else if (e.key === 'ArrowRight' && typeof cambiarFotoLightboxDelta === 'function') {
+            e.preventDefault();
+            cambiarFotoLightboxDelta(1);
+        }
         return;
     }
     const modalC3D = document.getElementById('modal-c3d');

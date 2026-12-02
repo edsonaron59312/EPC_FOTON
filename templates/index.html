@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://optegeuofsgchrsqanxz.supabase.co" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/epc.css?v=11">
+    <link rel="stylesheet" href="/static/css/epc.css?v=12">
 </head>
 <body>
 
@@ -255,6 +255,9 @@
                 <div class="modal-svg-pane" id="modal-svg-wrapper">
                     <div id="svg-hover-tooltip" class="svg-hover-tooltip" style="display:none;"></div>
 
+                    <!-- TARJETA FOTOGRÁFICA FLOTANTE DENTRO DEL DIAGRAMA -->
+                    <div id="svg-photo-card" class="svg-photo-card" style="display:none;"></div>
+
                     <div id="svg-selected-hud" class="svg-selected-hud" style="display:none;"></div>
 
                     <div class="svg-zoom-controls">
@@ -271,16 +274,19 @@
                             <button id="modal-bom-search-clear" onclick="filtrarBomEnPlano('', true)" style="display:none; position:absolute; right:6px; background:none; border:none; color:var(--text-muted); cursor:pointer; font-size:13px;" title="Limpiar filtro">✕</button>
                         </div>
                         <div id="modal-bom-filter-status" style="font-size:10.5px; color:var(--text-muted); margin-top:5px; display:flex; justify-content:space-between; align-items:center;">
-                            <span>Clic en cualquier fila o número del dibujo para ubicar</span>
+                            <span>Clic en cualquier fila, globo o miniatura para inspeccionar</span>
                         </div>
                     </div>
+                    <!-- TIRA RÁPIDA DE FOTOS REALES DE LAS PIEZAS DE ESTA LÁMINA -->
+                    <div id="modal-bom-photo-strip" class="modal-bom-photo-strip" style="display:none;"></div>
                     <div style="flex: 1; overflow-y: auto;" id="modal-bom-container">
                         <table class="table-enterprise">
                             <thead>
                                 <tr>
-                                    <th style="width: 16%;"># Globo</th>
-                                    <th style="width: 35%;">Código OEM</th>
-                                    <th style="width: 37%;">Descripción</th>
+                                    <th style="width: 13%;"># Globo</th>
+                                    <th style="width: 13%;">Foto</th>
+                                    <th style="width: 31%;">Código OEM</th>
+                                    <th style="width: 31%;">Descripción</th>
                                     <th style="width: 12%;">Cant.</th>
                                 </tr>
                             </thead>
@@ -306,10 +312,25 @@
         </div>
     </div>
 
-    <!-- MODAL LIGHTBOX FOTOS -->
+    <!-- MODAL LIGHTBOX GALERÍA FOTOGRÁFICA HD -->
     <div id="lightbox-modal" onclick="if(event.target===this) cerrarLightbox()">
-        <button class="lightbox-close" onclick="cerrarLightbox()">&times;</button>
-        <img id="lightbox-img" src="" alt="Zoom Fotográfico">
+        <div class="lightbox-card" onclick="event.stopPropagation()">
+            <div class="lightbox-topbar">
+                <div id="lightbox-caption" style="display:flex; align-items:center; gap:8px; min-width:0; flex-wrap:wrap;">
+                    <span style="color:var(--amber-400); font-weight:700;">Vista Fotográfica HD</span>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                    <div id="lightbox-actions" style="display:flex; gap:6px;"></div>
+                    <button type="button" class="btn-copy" onclick="cerrarLightbox()" title="Cerrar (Esc)">✕ Cerrar</button>
+                </div>
+            </div>
+            <div class="lightbox-stage">
+                <button type="button" id="lightbox-prev" class="lightbox-nav prev" onclick="cambiarFotoLightboxDelta(-1)" title="Foto anterior (◀)" style="display:none;">◀</button>
+                <img id="lightbox-img" src="" alt="Zoom Fotográfico">
+                <button type="button" id="lightbox-next" class="lightbox-nav next" onclick="cambiarFotoLightboxDelta(1)" title="Foto siguiente (▶)" style="display:none;">▶</button>
+            </div>
+            <div id="lightbox-thumbs" class="lightbox-thumbs" style="display:none;"></div>
+        </div>
     </div>
 
     <!-- COPILOT ESPECIALISTA IA FOTON -->
@@ -370,9 +391,9 @@
 
     <div id="toast-container"></div>
 
-    <script src="/static/js/core.js?v=11"></script>
-    <script src="/static/js/flota-arbol.js?v=11"></script>
-    <script src="/static/js/detalle-visor.js?v=11"></script>
-    <script src="/static/js/cotizador-agente.js?v=11"></script>
+    <script src="/static/js/core.js?v=12"></script>
+    <script src="/static/js/flota-arbol.js?v=12"></script>
+    <script src="/static/js/detalle-visor.js?v=12"></script>
+    <script src="/static/js/cotizador-agente.js?v=12"></script>
 </body>
 </html>
