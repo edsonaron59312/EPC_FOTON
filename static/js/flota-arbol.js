@@ -1,20 +1,31 @@
 /* static/js/flota-arbol.js — Flota 5 niveles (Lazy DOM), barra técnica del vehículo, árbol EPC diferido y listas */
 
+window._etiquetasFlotaCache = {};
+
 function _hidratarProductoVins(prodBox) {
     if (!prodBox || prodBox.dataset.hydrated === '1') return;
     const lista = prodBox._vinsData || [];
     const frag = document.createDocumentFragment();
     lista.forEach(v => {
+        const vUp = v.vin.toUpperCase();
+        const etq = window._etiquetasFlotaCache[vUp] || null;
+        const placaMostrar = (etq && etq.placa_actual) || v.placa || '';
+        const clienteMostrar = (etq && etq.cliente_nombre) || '';
+
         const vinRow = document.createElement('div');
         vinRow.className = 'vin-row h-vin-row';
-        if (vinActivo && v.vin.toUpperCase() === vinActivo.toUpperCase()) vinRow.classList.add('active');
-        vinRow.dataset.vin = v.vin.toUpperCase();
+        if (vinActivo && vUp === vinActivo.toUpperCase()) vinRow.classList.add('active');
+        vinRow.dataset.vin = vUp;
+        vinRow.dataset.busqueda = `${vUp} ${placaMostrar} ${clienteMostrar}`.toLowerCase();
         vinRow.innerHTML = `
-            <span style="display:flex; align-items:center; gap:6px;">
-                <span style="color:var(--text-muted); font-size:9px;">•</span>
-                <span>${escHtml(v.vin)}</span>
+            <span style="display:flex; flex-direction:column; min-width:0; overflow:hidden;">
+                <span style="display:flex; align-items:center; gap:6px;">
+                    <span style="color:var(--text-muted); font-size:9px;">•</span>
+                    <span>${escHtml(v.vin)}</span>
+                </span>
+                ${clienteMostrar ? `<span style="color:#6ee7b7; font-size:9.5px; font-family:var(--font-ui); font-weight:600; margin-left:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">👤 ${escHtml(clienteMostrar)}</span>` : ''}
             </span>
-            ${v.placa ? `<span style="color:var(--amber-400); font-size:9.5px; font-weight:700;">${escHtml(v.placa)}</span>` : ''}
+            ${placaMostrar ? `<span style="color:var(--amber-400); font-size:9.5px; font-weight:700; flex-shrink:0;">${escHtml(placaMostrar)}</span>` : ''}
         `;
         vinRow.onclick = () => seleccionarVin(v.vin, vinRow);
         frag.appendChild(vinRow);
@@ -25,8 +36,15 @@ function _hidratarProductoVins(prodBox) {
 
 async function cargarVins() {
     try {
-        const res = await fetch('/api/vins');
+        const [res, resEtq] = await Promise.all([
+            fetch('/api/vins'),
+            fetch('/api/flota/etiquetas').catch(() => null)
+        ]);
         inventarioVins = await res.json();
+        if (resEtq && resEtq.ok) {
+            const dEtq = await resEtq.json();
+            window._etiquetasFlotaCache = dEtq.etiquetas || {};
+        }
         document.getElementById('total-vins-count').textContent = inventarioVins.length.toLocaleString();
 
         const cont = document.getElementById('lista-vins');
@@ -180,17 +198,23 @@ function filtrarVehiculosSidebar(q) {
                     const prodBox = p.querySelector('.h-producto-box');
                     const lista = (prodBox && prodBox._vinsData) || [];
                     const metaMatch = prodBox && prodBox._metaTexto.includes(term);
-                    const hayCoincidencia = metaMatch || lista.some(v =>
-                        v.vin.toLowerCase().includes(term) || (v.placa || '').toLowerCase().includes(term)
-                    );
+                    const hayCoincidencia = metaMatch || lista.some(v => {
+                        const etqV = window._etiquetasFlotaCache[v.vin.toUpperCase()] || null;
+                        return v.vin.toLowerCase().includes(term)
+                            || (v.placa || '').toLowerCase().includes(term)
+                            || (etqV && (
+                                (etqV.cliente_nombre || '').toLowerCase().includes(term)
+                                || (etqV.placa_actual || '').toLowerCase().includes(term)
+                            ));
+                    });
 
                     if (hayCoincidencia) {
                         _hidratarProductoVins(prodBox);
                         let prodVisible = false;
                         prodBox.querySelectorAll('.h-vin-row').forEach(vRow => {
                             const vStr = vRow.dataset.vin.toLowerCase();
-                            const pStr = vRow.textContent.toLowerCase();
-                            const match = metaMatch || vStr.includes(term) || pStr.includes(term);
+                            const bStr = (vRow.dataset.busqueda || vRow.textContent || '').toLowerCase();
+                            const match = metaMatch || vStr.includes(term) || bStr.includes(term);
                             vRow.style.display = match ? '' : 'none';
                             if (match) prodVisible = true;
                         });
@@ -241,13 +265,21 @@ function renderBarraVehiculo(info) {
         return;
     }
     vehiculoInfoActual = info;
+    const vUp = (info.vin || vinActivo || '').toUpperCase();
+    const etq = (window._etiquetasFlotaCache && window._etiquetasFlotaCache[vUp]) || null;
+    const placaMostrar = (etq && etq.placa_actual) || info.placa || '';
+    const clienteTxt = (etq && etq.cliente_nombre) || '';
+
     bar.classList.add('active');
     bar.innerHTML = `
         <div class="vspec-main">
             <span class="vspec-model">${escHtml(info.modelo_comercial || 'FOTON')}</span>
             ${info.modelo_bj ? `<span class="vspec-bj">${escHtml(info.modelo_bj)}</span>` : ''}
             <span class="vspec-cv" title="Código técnico de vehículo / plataforma">${escHtml(info.codigo_vehiculo || '')}</span>
-            ${info.placa ? `<span class="vspec-placa">${escHtml(info.placa)}</span>` : ''}
+            ${placaMostrar ? `<span class="vspec-placa">${escHtml(placaMostrar)}</span>` : ''}
+            ${clienteTxt
+                ? `<button type="button" class="compat-pill-btn" style="background:rgba(16,185,129,0.14); border-color:rgba(16,185,129,0.4); color:#6ee7b7;" onclick="abrirEditorEtiquetaClienteVin()" title="Editar datos del cliente o empresa propietaria de este VIN">👤 ${escHtml(clienteTxt)} ✎</button>`
+                : `<button type="button" class="btn-copy" style="font-size:10.5px; padding:2px 7px;" onclick="abrirEditorEtiquetaClienteVin()" title="Asignar nombre de cliente, empresa, placa o WhatsApp a este VIN">🏷️ Asignar Cliente / Placa</button>`}
             ${info.rango_gvw ? `<span style="color:var(--text-muted); font-size:11px;">GVW: ${escHtml(info.rango_gvw)}</span>` : ''}
         </div>
         <div class="vspec-kpis">
@@ -257,6 +289,7 @@ function renderBarraVehiculo(info) {
             <span class="vspec-kpi" title="VINs de tu flota que comparten este mismo catálogo">Flota igual: <b>${Number(info.vins_mismo_modelo || 1).toLocaleString()}</b></span>
             <button class="btn-copy" onclick="compartirEnlaceActual()" title="Copiar enlace directo a este vehículo / pieza">🔗 Compartir</button>
         </div>
+        <div id="vspec-crm-editor" style="display:none; width:100%; padding-top:6px; border-top:1px dashed var(--border-subtle);"></div>
         <div class="vspec-kits-strip">
             <span style="font-size:10.5px; font-weight:700; color:var(--amber-400); text-transform:uppercase; margin-right:4px;">⚡ Kits Rápidos:</span>
             <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('filtros')">🛢️ Filtros y Afinamiento</button>
@@ -266,6 +299,76 @@ function renderBarraVehiculo(info) {
             <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('suspension')">🔩 Suspensión y Dirección</button>
         </div>
     `;
+}
+
+function abrirEditorEtiquetaClienteVin() {
+    const box = document.getElementById('vspec-crm-editor');
+    if (!box || !vinActivo) return;
+    if (box.style.display === 'block') {
+        box.style.display = 'none';
+        return;
+    }
+    const vUp = vinActivo.toUpperCase();
+    const etq = (window._etiquetasFlotaCache && window._etiquetasFlotaCache[vUp]) || {
+        cliente_nombre: '',
+        placa_actual: (vehiculoInfoActual && vehiculoInfoActual.placa) || '',
+        telefono: '',
+        notas: ''
+    };
+    box.style.display = 'block';
+    box.innerHTML = `
+        <div style="display:grid; grid-template-columns:1.4fr 0.8fr 0.9fr 1.2fr auto; gap:6px; align-items:center;">
+            <input type="text" id="crm-vin-cliente" class="input-glass" style="padding:5px 8px; font-size:11.5px;" placeholder="👤 Cliente / Empresa (ej: Transportes Sur SAC)" value="${escHtml(etq.cliente_nombre || '')}">
+            <input type="text" id="crm-vin-placa" class="input-glass" style="padding:5px 8px; font-size:11.5px; text-transform:uppercase;" placeholder="Placa (ABC-123)" value="${escHtml(etq.placa_actual || '')}">
+            <input type="text" id="crm-vin-fono" class="input-glass" style="padding:5px 8px; font-size:11.5px;" placeholder="📲 WhatsApp" value="${escHtml(etq.telefono || '')}">
+            <input type="text" id="crm-vin-notas" class="input-glass" style="padding:5px 8px; font-size:11.5px;" placeholder="Nota técnica / flota" value="${escHtml(etq.notas || '')}">
+            <div style="display:flex; gap:5px;">
+                <button type="button" class="btn-action-primary" style="padding:5px 10px;" onclick="guardarEtiquetaClienteVin()">💾 Guardar</button>
+                <button type="button" class="btn-copy" onclick="document.getElementById('vspec-crm-editor').style.display='none'">✕</button>
+            </div>
+        </div>
+    `;
+}
+
+async function guardarEtiquetaClienteVin() {
+    if (!vinActivo) return;
+    const vUp = vinActivo.toUpperCase();
+    const payload = {
+        vin: vUp,
+        cliente_nombre: ((document.getElementById('crm-vin-cliente') || {}).value || '').trim(),
+        placa_actual: ((document.getElementById('crm-vin-placa') || {}).value || '').trim().toUpperCase(),
+        telefono: ((document.getElementById('crm-vin-fono') || {}).value || '').trim(),
+        notas: ((document.getElementById('crm-vin-notas') || {}).value || '').trim()
+    };
+    try {
+        const res = await fetch('/api/flota/etiquetar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const d = await res.json();
+        if (!res.ok || d.error) {
+            mostrarToast(d.error || 'Error guardando cliente', 'error');
+            return;
+        }
+        if (d.eliminado) {
+            delete window._etiquetasFlotaCache[vUp];
+            mostrarToast('Etiqueta de cliente eliminada');
+        } else {
+            window._etiquetasFlotaCache[vUp] = d.etiqueta;
+            mostrarToast(`👤 Cliente vinculado al chasis ${vUp}`, 'success');
+        }
+        // Refrescar fila del sidebar si ya estaba hidratada
+        const rowDom = document.querySelector(`.h-vin-row[data-vin="${vUp}"]`);
+        if (rowDom && rowDom.parentElement) {
+            rowDom.parentElement.dataset.hydrated = '0';
+            rowDom.parentElement.innerHTML = '';
+            _hidratarProductoVins(rowDom.parentElement);
+        }
+        renderBarraVehiculo(vehiculoInfoActual);
+    } catch (e) {
+        mostrarToast('No se pudo guardar la etiqueta en Supabase', 'error');
+    }
 }
 
 async function seleccionarVin(vin, elDom, conservarParte = false) {

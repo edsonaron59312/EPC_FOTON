@@ -1,14 +1,23 @@
 """
-epc_servicios_pro.py — Servicios Enterprise v2.0 para FOTON EPC:
-  1. GET /api/autocompletar        -> Omnibar instantánea con fotos WebP y badge de compatibilidad con VIN activo.
-  2. GET /api/compatibilidad/<cod> -> Matriz de compatibilidad cruzada entre series BJ, plataformas y códigos hermanos en plano.
-  3. GET /api/kits/<vin>           -> Generador automático de Kits Comerciales por chasis (Filtros, Embrague, Frenos, Refrigeración, Suspensión).
-  4. GET /api/sistemas-resumen/<v> -> Miniaturas reales de planos SVG por sistema para el Mosaico Visual Enterprise.
+epc_servicios_pro.py — Servicios Enterprise v2.5 para FOTON EPC:
+  1. GET  /api/autocompletar             -> Omnibar instantánea con fotos WebP, stock/precio y badge de compatibilidad.
+  2. GET  /api/compatibilidad/<cod>      -> Matriz de compatibilidad cruzada entre series BJ, plataformas y códigos hermanos en plano.
+  3. GET  /api/kits/<vin>                -> Generador automático de Kits Comerciales por chasis (Filtros, Embrague, Frenos, Refrigeración, Suspensión).
+  4. GET  /api/sistemas-resumen/<v>      -> Miniaturas reales de planos SVG por sistema para el Mosaico Visual Enterprise.
+  5. GET/POST /api/inventario/*          -> Consulta en lote, edición unitaria e importación masiva CSV/Excel de Stock, Precios (S/ y USD) y Ubicación.
+  6. GET/POST /api/cotizaciones/*        -> Historial y persistencia en la nube (Supabase) de Proformas Comerciales compartibles por link.
+  7. GET/POST /api/flota/etiquetas*      -> CRM ligero de flota: asignación de Cliente / Empresa, Placa actual y WhatsApp por chasis VIN.
 """
+import csv
+import io
+import json
 import os
+import random
 import re
+from datetime import datetime
 from pathlib import Path
 from flask import Blueprint, jsonify, request
+from psycopg2.extras import execute_values
 from epc_catalogo_utils import canonizar_rama
 
 
@@ -22,6 +31,70 @@ def crear_blueprint_enterprise(*, get_db_fn, mapa_vin: dict, asegurar_buscador_f
     _cache_kits_cv = {}
     _cache_compat = {}
     _cache_previews_cv = {}
+    _tablas_comerciales_ok = {"ready": False}
+
+    def _asegurar_tablas_comerciales(cur):
+        if _tablas_comerciales_ok["ready"]:
+            return
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS inventario_precios (
+                codigo_parte VARCHAR(100) PRIMARY KEY,
+                stock INTEGER NOT NULL DEFAULT 0,
+                precio_pen NUMERIC(12,2) NOT NULL DEFAULT 0,
+                precio_usd NUMERIC(12,2) NOT NULL DEFAULT 0,
+                ubicacion VARCHAR(80) NOT NULL DEFAULT '',
+                marca_repuesto VARCHAR(80) NOT NULL DEFAULT 'OEM FOTON',
+                actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS cotizaciones_guardadas (
+                id SERIAL PRIMARY KEY,
+                codigo_cot VARCHAR(36) UNIQUE NOT NULL,
+                cliente VARCHAR(200) NOT NULL DEFAULT '',
+                telefono VARCHAR(50) NOT NULL DEFAULT '',
+                referencia VARCHAR(120) NOT NULL DEFAULT '',
+                asesor VARCHAR(120) NOT NULL DEFAULT '',
+                moneda VARCHAR(5) NOT NULL DEFAULT 'PEN',
+                incluye_igv BOOLEAN NOT NULL DEFAULT TRUE,
+                descuento_pct NUMERIC(5,2) NOT NULL DEFAULT 0,
+                subtotal NUMERIC(12,2) NOT NULL DEFAULT 0,
+                igv NUMERIC(12,2) NOT NULL DEFAULT 0,
+                total NUMERIC(12,2) NOT NULL DEFAULT 0,
+                notas TEXT NOT NULL DEFAULT '',
+                items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE TABLE IF NOT EXISTS clientes_flota_notas (
+                vin VARCHAR(30) PRIMARY KEY,
+                cliente_nombre VARCHAR(180) NOT NULL DEFAULT '',
+                placa_actual VARCHAR(30) NOT NULL DEFAULT '',
+                telefono VARCHAR(50) NOT NULL DEFAULT '',
+                notas TEXT NOT NULL DEFAULT '',
+                actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+        """)
+        _tablas_comerciales_ok["ready"] = True
+
+    def _consultar_inventario_lote(cur, codigos: list) -> dict:
+        if not codigos:
+            return {}
+        try:
+            cur.execute("""
+                SELECT codigo_parte, stock, precio_pen, precio_usd, ubicacion, marca_repuesto
+                FROM inventario_precios
+                WHERE codigo_parte = ANY(%s)
+            """, (codigos,))
+            out = {}
+            for r in cur.fetchall():
+                out[r["codigo_parte"]] = {
+                    "stock": int(r["stock"] or 0),
+                    "precio_pen": float(r["precio_pen"] or 0),
+                    "precio_usd": float(r["precio_usd"] or 0),
+                    "ubicacion": r["ubicacion"] or "",
+                    "marca_repuesto": r["marca_repuesto"] or "OEM FOTON",
+                }
+            return out
+        except Exception:
+            return {}
 
     def _construir_mapa_fotos_lote(cur, codigos: list) -> dict:
         if not codigos:
@@ -118,18 +191,26 @@ def crear_blueprint_enterprise(*, get_db_fn, mapa_vin: dict, asegurar_buscador_f
             """, (cv_activo, cv_activo, qn, qn, q, q, qn, cv_activo, cv_activo, qn))
             filas = cur.fetchall()
 
+            cods_todos = [r["codigo"] for r in filas]
             cods_foto = [r["codigo"] for r in filas if r["tiene_foto"]]
             mapa_f = _construir_mapa_fotos_lote(cur, cods_foto)
+            mapa_inv = _consultar_inventario_lote(cur, cods_todos)
 
-            partes = [{
-                "codigo": r["codigo"],
-                "nombre": r["nombre"] or r["codigo"],
-                "tipo": r["tipo"],
-                "rama": r["rama"] or "",
-                "foto_url": mapa_f.get(r["codigo"], ""),
-                "tiene_plano": bool(r["tiene_plano"]),
-                "compatible_vin_activo": bool(r["en_vin_activo"]) if cv_activo else None,
-            } for r in filas]
+            partes = []
+            for r in filas:
+                inv = mapa_inv.get(r["codigo"]) or {}
+                partes.append({
+                    "codigo": r["codigo"],
+                    "nombre": r["nombre"] or r["codigo"],
+                    "tipo": r["tipo"],
+                    "rama": r["rama"] or "",
+                    "foto_url": mapa_f.get(r["codigo"], ""),
+                    "tiene_plano": bool(r["tiene_plano"]),
+                    "compatible_vin_activo": bool(r["en_vin_activo"]) if cv_activo else None,
+                    "stock": inv.get("stock"),
+                    "precio_pen": inv.get("precio_pen"),
+                    "precio_usd": inv.get("precio_usd"),
+                })
 
         return jsonify({"partes": partes, "vins": vins_sug})
 
@@ -436,5 +517,450 @@ def crear_blueprint_enterprise(*, get_db_fn, mapa_vin: dict, asegurar_buscador_f
             _cache_previews_cv[cv] = mapa_svg
 
         return jsonify({"codigo_vehiculo": cv, "planos_por_subgrupo": mapa_svg})
+
+    # =========================================================================
+    # MÓDULO COMERCIAL ENTERPRISE v2.5: INVENTARIO / PRECIOS, COTIZADOR NUBE Y CRM FLOTA
+    # =========================================================================
+    def _parse_num(val, default=0.0) -> float:
+        if val is None:
+            return default
+        s = str(val).strip().replace("S/", "").replace("s/", "").replace("$", "").replace("USD", "").strip()
+        if not s:
+            return default
+        if "," in s and "." not in s:
+            s = s.replace(",", ".")
+        else:
+            s = s.replace(",", "")
+        try:
+            return round(float(s), 2)
+        except ValueError:
+            return default
+
+    @bp.route("/api/inventario/consultar", methods=["GET", "POST"])
+    def api_inventario_consultar():
+        if request.method == "POST":
+            payload = request.get_json(silent=True) or {}
+            codigos = payload.get("codigos") or []
+        else:
+            raw = (request.args.get("codigos") or "").strip()
+            codigos = [c.strip() for c in raw.split(",") if c.strip()]
+        codigos = list({c.strip() for c in codigos if c and c.strip()})[:300]
+        if not codigos:
+            return jsonify({"inventario": {}, "resumen_almacen": {"total_skus": 0, "con_stock": 0}})
+
+        with get_db_fn(readonly=True) as cur:
+            inv = _consultar_inventario_lote(cur, codigos)
+        return jsonify({"inventario": inv})
+
+    @bp.route("/api/inventario/resumen")
+    def api_inventario_resumen():
+        with get_db_fn(readonly=False) as cur:
+            _asegurar_tablas_comerciales(cur)
+            cur.execute("""
+                SELECT COUNT(*)::int AS total_skus,
+                       COUNT(*) FILTER (WHERE stock > 0)::int AS con_stock,
+                       COALESCE(SUM(GREATEST(stock, 0)), 0)::int AS unidades_totales
+                FROM inventario_precios
+            """)
+            r = cur.fetchone() or {"total_skus": 0, "con_stock": 0, "unidades_totales": 0}
+            cur.execute("""
+                SELECT i.codigo_parte, i.stock, i.precio_pen, i.precio_usd, i.ubicacion, i.marca_repuesto,
+                       COALESCE(bp.nombre, i.codigo_parte) AS nombre
+                FROM inventario_precios i
+                LEFT JOIN buscador_partes bp ON bp.codigo = i.codigo_parte
+                ORDER BY i.actualizado_en DESC, i.stock DESC
+                LIMIT 50
+            """)
+            ultimos = [dict(x) for x in cur.fetchall()]
+            for u in ultimos:
+                u["precio_pen"] = float(u.get("precio_pen") or 0)
+                u["precio_usd"] = float(u.get("precio_usd") or 0)
+        return jsonify({"resumen": dict(r), "items": ultimos})
+
+    @bp.route("/api/inventario/guardar-item", methods=["POST"])
+    def api_inventario_guardar_item():
+        d = request.get_json(silent=True) or {}
+        cod = (d.get("codigo_parte") or d.get("codigo") or "").strip()
+        if not cod:
+            return jsonify({"error": "Código OEM requerido"}), 400
+        try:
+            stock = int(float(str(d.get("stock", 0)).strip() or 0))
+        except ValueError:
+            stock = 0
+        precio_pen = max(0.0, _parse_num(d.get("precio_pen"), 0.0))
+        precio_usd = max(0.0, _parse_num(d.get("precio_usd"), 0.0))
+        ubicacion = str(d.get("ubicacion") or "").strip()[:80]
+        marca_rep = str(d.get("marca_repuesto") or "OEM FOTON").strip()[:80] or "OEM FOTON"
+
+        with get_db_fn(readonly=False) as cur:
+            _asegurar_tablas_comerciales(cur)
+            cur.execute("""
+                INSERT INTO inventario_precios (codigo_parte, stock, precio_pen, precio_usd, ubicacion, marca_repuesto, actualizado_en)
+                VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (codigo_parte) DO UPDATE SET
+                    stock = EXCLUDED.stock,
+                    precio_pen = EXCLUDED.precio_pen,
+                    precio_usd = EXCLUDED.precio_usd,
+                    ubicacion = EXCLUDED.ubicacion,
+                    marca_repuesto = EXCLUDED.marca_repuesto,
+                    actualizado_en = NOW()
+            """, (cod, stock, precio_pen, precio_usd, ubicacion, marca_rep))
+        return jsonify({
+            "ok": True,
+            "item": {
+                "codigo_parte": cod,
+                "stock": stock,
+                "precio_pen": precio_pen,
+                "precio_usd": precio_usd,
+                "ubicacion": ubicacion,
+                "marca_repuesto": marca_rep,
+            },
+        })
+
+    @bp.route("/api/inventario/importar", methods=["POST"])
+    def api_inventario_importar():
+        """Importa masivamente stock y precios desde texto CSV/TSV (pegado desde Excel) o JSON."""
+        d = request.get_json(silent=True) or {}
+        csv_text = (d.get("csv_texto") or "").strip()
+        items_in = d.get("items") or []
+        filas_upsert = {}
+
+        if csv_text:
+            lineas = [ln for ln in csv_text.splitlines() if ln.strip()]
+            if lineas:
+                muestra = lineas[0]
+                delim = "\t" if "\t" in muestra else (";" if muestra.count(";") >= muestra.count(",") else ",")
+                reader = csv.reader(io.StringIO(csv_text), delimiter=delim)
+                encabezados = None
+                for idx_r, row in enumerate(reader):
+                    cols = [c.strip() for c in row]
+                    if not any(cols):
+                        continue
+                    low0 = cols[0].lower()
+                    if idx_r == 0 and any(p in low0 for p in ("cod", "oem", "sku", "parte", "repuesto")):
+                        encabezados = [c.lower() for c in cols]
+                        continue
+                    if encabezados:
+                        mapa_r = {encabezados[i]: cols[i] for i in range(min(len(encabezados), len(cols)))}
+                        cod = (
+                            mapa_r.get("codigo") or mapa_r.get("codigo_oem") or mapa_r.get("codigo_parte")
+                            or mapa_r.get("oem") or mapa_r.get("sku") or cols[0]
+                        ).strip()
+                        stk_raw = mapa_r.get("stock") or mapa_r.get("cant") or mapa_r.get("cantidad") or (cols[1] if len(cols) > 1 else "0")
+                        pen_raw = mapa_r.get("precio_pen") or mapa_r.get("precio") or mapa_r.get("soles") or mapa_r.get("pen") or (cols[2] if len(cols) > 2 else "0")
+                        usd_raw = mapa_r.get("precio_usd") or mapa_r.get("usd") or mapa_r.get("dolares") or (cols[3] if len(cols) > 3 else "0")
+                        ubi_raw = mapa_r.get("ubicacion") or mapa_r.get("almacen") or mapa_r.get("anaquel") or (cols[4] if len(cols) > 4 else "")
+                    else:
+                        cod = cols[0].strip()
+                        stk_raw = cols[1] if len(cols) > 1 else "0"
+                        pen_raw = cols[2] if len(cols) > 2 else "0"
+                        usd_raw = cols[3] if len(cols) > 3 else "0"
+                        ubi_raw = cols[4] if len(cols) > 4 else ""
+                    if not cod:
+                        continue
+                    try:
+                        stk = int(float(str(stk_raw).strip() or 0))
+                    except ValueError:
+                        stk = 0
+                    filas_upsert[cod] = (
+                        cod[:100],
+                        stk,
+                        max(0.0, _parse_num(pen_raw, 0.0)),
+                        max(0.0, _parse_num(usd_raw, 0.0)),
+                        str(ubi_raw or "").strip()[:80],
+                        "OEM FOTON",
+                    )
+
+        for it in items_in:
+            cod = str(it.get("codigo_parte") or it.get("codigo") or "").strip()
+            if not cod:
+                continue
+            try:
+                stk = int(float(str(it.get("stock", 0)).strip() or 0))
+            except ValueError:
+                stk = 0
+            filas_upsert[cod] = (
+                cod[:100],
+                stk,
+                max(0.0, _parse_num(it.get("precio_pen"), 0.0)),
+                max(0.0, _parse_num(it.get("precio_usd"), 0.0)),
+                str(it.get("ubicacion") or "").strip()[:80],
+                str(it.get("marca_repuesto") or "OEM FOTON").strip()[:80] or "OEM FOTON",
+            )
+
+        if not filas_upsert:
+            return jsonify({"error": "No se detectaron filas válidas para importar. Formato: CODIGO_OEM;STOCK;PRECIO_PEN;PRECIO_USD;UBICACION"}), 400
+
+        valores = list(filas_upsert.values())
+        with get_db_fn(readonly=False) as cur:
+            _asegurar_tablas_comerciales(cur)
+            execute_values(
+                cur,
+                """
+                INSERT INTO inventario_precios (codigo_parte, stock, precio_pen, precio_usd, ubicacion, marca_repuesto)
+                VALUES %s
+                ON CONFLICT (codigo_parte) DO UPDATE SET
+                    stock = EXCLUDED.stock,
+                    precio_pen = EXCLUDED.precio_pen,
+                    precio_usd = EXCLUDED.precio_usd,
+                    ubicacion = CASE WHEN EXCLUDED.ubicacion <> '' THEN EXCLUDED.ubicacion ELSE inventario_precios.ubicacion END,
+                    marca_repuesto = EXCLUDED.marca_repuesto,
+                    actualizado_en = NOW()
+                """,
+                valores,
+                page_size=500,
+            )
+        return jsonify({"ok": True, "importados": len(valores)})
+
+    # ------------------- COTIZACIONES EN LA NUBE (SUPABASE) -------------------
+    @bp.route("/api/cotizaciones/guardar", methods=["POST"])
+    def api_cotizaciones_guardar():
+        d = request.get_json(silent=True) or {}
+        items = d.get("items") or []
+        if not items or not isinstance(items, list):
+            return jsonify({"error": "La cotización debe incluir al menos un repuesto."}), 400
+
+        codigo_cot = (d.get("codigo_cot") or "").strip().upper()
+        if not codigo_cot:
+            fecha_str = datetime.now().strftime("%Y%m%d")
+            sufijo = "".join(random.choices("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", k=4))
+            codigo_cot = f"COT-{fecha_str}-{sufijo}"
+
+        moneda = "USD" if str(d.get("moneda") or "").upper() == "USD" else "PEN"
+        incluye_igv = bool(d.get("incluye_igv", True))
+        descuento_pct = min(100.0, max(0.0, _parse_num(d.get("descuento_pct"), 0.0)))
+
+        items_limpios = []
+        bruto = 0.0
+        for raw_it in items[:200]:
+            cod = str(raw_it.get("codigo") or "").strip()
+            if not cod:
+                continue
+            cant = max(1, int(float(str(raw_it.get("cantidad") or 1))))
+            p_unit = max(0.0, _parse_num(raw_it.get("precio_unit"), 0.0))
+            importe = round(cant * p_unit, 2)
+            bruto += importe
+            items_limpios.append({
+                "vin": str(raw_it.get("vin") or "GENERAL").strip()[:30],
+                "modelo": str(raw_it.get("modelo") or "").strip()[:100],
+                "codigo": cod[:100],
+                "nombre": str(raw_it.get("nombre") or cod).strip()[:220],
+                "cantidad": cant,
+                "precio_unit": p_unit,
+                "importe": importe,
+                "foto_url": str(raw_it.get("foto_url") or "").strip()[:350],
+            })
+
+        if not items_limpios:
+            return jsonify({"error": "No hay ítems válidos en la cotización."}), 400
+
+        factor_desc = 1.0 - (descuento_pct / 100.0)
+        base_con_desc = round(bruto * factor_desc, 2)
+        if incluye_igv:
+            # En Perú comercialmente se cotiza Valor Venta + 18% IGV o Precio con IGV incluido; usamos Subtotal + 18% IGV explícito
+            subtotal = base_con_desc
+            igv = round(subtotal * 0.18, 2)
+            total = round(subtotal + igv, 2)
+        else:
+            subtotal = base_con_desc
+            igv = 0.0
+            total = subtotal
+
+        cliente = str(d.get("cliente") or "").strip()[:200]
+        telefono = str(d.get("telefono") or "").strip()[:50]
+        referencia = str(d.get("referencia") or "").strip()[:120]
+        asesor = str(d.get("asesor") or "").strip()[:120]
+        notas = str(d.get("notas") or "").strip()[:800]
+
+        with get_db_fn(readonly=False) as cur:
+            _asegurar_tablas_comerciales(cur)
+            cur.execute("""
+                INSERT INTO cotizaciones_guardadas (
+                    codigo_cot, cliente, telefono, referencia, asesor,
+                    moneda, incluye_igv, descuento_pct, subtotal, igv, total, notas, items_json, creado_en
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, NOW())
+                ON CONFLICT (codigo_cot) DO UPDATE SET
+                    cliente = EXCLUDED.cliente,
+                    telefono = EXCLUDED.telefono,
+                    referencia = EXCLUDED.referencia,
+                    asesor = EXCLUDED.asesor,
+                    moneda = EXCLUDED.moneda,
+                    incluye_igv = EXCLUDED.incluye_igv,
+                    descuento_pct = EXCLUDED.descuento_pct,
+                    subtotal = EXCLUDED.subtotal,
+                    igv = EXCLUDED.igv,
+                    total = EXCLUDED.total,
+                    notas = EXCLUDED.notas,
+                    items_json = EXCLUDED.items_json,
+                    creado_en = NOW()
+                RETURNING creado_en
+            """, (
+                codigo_cot, cliente, telefono, referencia, asesor,
+                moneda, incluye_igv, descuento_pct, subtotal, igv, total, notas,
+                json.dumps(items_limpios, ensure_ascii=False),
+            ))
+            row_ret = cur.fetchone()
+
+        return jsonify({
+            "ok": True,
+            "codigo_cot": codigo_cot,
+            "subtotal": subtotal,
+            "igv": igv,
+            "total": total,
+            "moneda": moneda,
+            "creado_en": row_ret["creado_en"].isoformat() if row_ret and row_ret.get("creado_en") else "",
+        })
+
+    @bp.route("/api/cotizaciones/listar")
+    def api_cotizaciones_listar():
+        q = (request.args.get("q") or "").strip()
+        with get_db_fn(readonly=False) as cur:
+            _asegurar_tablas_comerciales(cur)
+            if q:
+                cur.execute("""
+                    SELECT codigo_cot, cliente, telefono, referencia, asesor, moneda, incluye_igv,
+                           descuento_pct, subtotal, igv, total, jsonb_array_length(items_json) AS num_items, creado_en
+                    FROM cotizaciones_guardadas
+                    WHERE codigo_cot ILIKE '%%' || %s || '%%'
+                       OR cliente ILIKE '%%' || %s || '%%'
+                       OR referencia ILIKE '%%' || %s || '%%'
+                       OR asesor ILIKE '%%' || %s || '%%'
+                    ORDER BY creado_en DESC
+                    LIMIT 40
+                """, (q, q, q, q))
+            else:
+                cur.execute("""
+                    SELECT codigo_cot, cliente, telefono, referencia, asesor, moneda, incluye_igv,
+                           descuento_pct, subtotal, igv, total, jsonb_array_length(items_json) AS num_items, creado_en
+                    FROM cotizaciones_guardadas
+                    ORDER BY creado_en DESC
+                    LIMIT 40
+                """)
+            filas = []
+            for r in cur.fetchall():
+                filas.append({
+                    "codigo_cot": r["codigo_cot"],
+                    "cliente": r["cliente"] or "Mostrador General",
+                    "telefono": r["telefono"] or "",
+                    "referencia": r["referencia"] or "",
+                    "asesor": r["asesor"] or "",
+                    "moneda": r["moneda"] or "PEN",
+                    "incluye_igv": bool(r["incluye_igv"]),
+                    "descuento_pct": float(r["descuento_pct"] or 0),
+                    "subtotal": float(r["subtotal"] or 0),
+                    "igv": float(r["igv"] or 0),
+                    "total": float(r["total"] or 0),
+                    "num_items": int(r["num_items"] or 0),
+                    "creado_en": r["creado_en"].isoformat() if r.get("creado_en") else "",
+                })
+        return jsonify({"cotizaciones": filas})
+
+    @bp.route("/api/cotizaciones/<codigo_cot>")
+    def api_cotizaciones_obtener(codigo_cot: str):
+        cod = (codigo_cot or "").strip().upper()
+        with get_db_fn(readonly=False) as cur:
+            _asegurar_tablas_comerciales(cur)
+            cur.execute("""
+                SELECT codigo_cot, cliente, telefono, referencia, asesor, moneda, incluye_igv,
+                       descuento_pct, subtotal, igv, total, notas, items_json, creado_en
+                FROM cotizaciones_guardadas
+                WHERE UPPER(codigo_cot) = %s
+                LIMIT 1
+            """, (cod,))
+            r = cur.fetchone()
+            if not r:
+                return jsonify({"error": "Cotización no encontrada"}), 404
+            items = r["items_json"] if isinstance(r["items_json"], list) else json.loads(r["items_json"] or "[]")
+            cods_foto = [it["codigo"] for it in items if it.get("codigo") and not it.get("foto_url")]
+            if cods_foto:
+                mapa_f = _construir_mapa_fotos_lote(cur, cods_foto)
+                for it in items:
+                    if not it.get("foto_url") and it.get("codigo") in mapa_f:
+                        it["foto_url"] = mapa_f[it["codigo"]]
+        return jsonify({
+            "codigo_cot": r["codigo_cot"],
+            "cliente": r["cliente"] or "",
+            "telefono": r["telefono"] or "",
+            "referencia": r["referencia"] or "",
+            "asesor": r["asesor"] or "",
+            "moneda": r["moneda"] or "PEN",
+            "incluye_igv": bool(r["incluye_igv"]),
+            "descuento_pct": float(r["descuento_pct"] or 0),
+            "subtotal": float(r["subtotal"] or 0),
+            "igv": float(r["igv"] or 0),
+            "total": float(r["total"] or 0),
+            "notas": r["notas"] or "",
+            "items": items,
+            "creado_en": r["creado_en"].isoformat() if r.get("creado_en") else "",
+        })
+
+    # ------------------- ETIQUETAS DE CLIENTES / PLACAS POR VIN (CRM FLOTA) -------------------
+    @bp.route("/api/flota/etiquetas")
+    def api_flota_etiquetas_listar():
+        with get_db_fn(readonly=False) as cur:
+            _asegurar_tablas_comerciales(cur)
+            cur.execute("""
+                SELECT vin, cliente_nombre, placa_actual, telefono, notas, actualizado_en
+                FROM clientes_flota_notas
+                ORDER BY actualizado_en DESC
+                LIMIT 2000
+            """)
+            mapa_etq = {}
+            for r in cur.fetchall():
+                v_up = (r["vin"] or "").strip().upper()
+                if v_up:
+                    mapa_etq[v_up] = {
+                        "vin": v_up,
+                        "cliente_nombre": r["cliente_nombre"] or "",
+                        "placa_actual": r["placa_actual"] or "",
+                        "telefono": r["telefono"] or "",
+                        "notas": r["notas"] or "",
+                    }
+        return jsonify({"etiquetas": mapa_etq})
+
+    @bp.route("/api/flota/etiquetar", methods=["POST"])
+    def api_flota_etiquetar():
+        d = request.get_json(silent=True) or {}
+        vin_u = (d.get("vin") or "").strip().upper()
+        if not vin_u or len(vin_u) < 5:
+            return jsonify({"error": "VIN válido requerido"}), 400
+        cliente_nombre = str(d.get("cliente_nombre") or "").strip()[:180]
+        placa_actual = str(d.get("placa_actual") or "").strip().upper()[:30]
+        telefono = str(d.get("telefono") or "").strip()[:50]
+        notas = str(d.get("notas") or "").strip()[:500]
+
+        with get_db_fn(readonly=False) as cur:
+            _asegurar_tablas_comerciales(cur)
+            if not (cliente_nombre or placa_actual or telefono or notas):
+                cur.execute("DELETE FROM clientes_flota_notas WHERE vin = %s", (vin_u,))
+                eliminado = True
+            else:
+                cur.execute("""
+                    INSERT INTO clientes_flota_notas (vin, cliente_nombre, placa_actual, telefono, notas, actualizado_en)
+                    VALUES (%s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (vin) DO UPDATE SET
+                        cliente_nombre = EXCLUDED.cliente_nombre,
+                        placa_actual = EXCLUDED.placa_actual,
+                        telefono = EXCLUDED.telefono,
+                        notas = EXCLUDED.notas,
+                        actualizado_en = NOW()
+                """, (vin_u, cliente_nombre, placa_actual, telefono, notas))
+                eliminado = False
+
+        if vin_u in mapa_vin and placa_actual:
+            mapa_vin[vin_u]["placa"] = placa_actual
+
+        return jsonify({
+            "ok": True,
+            "eliminado": eliminado,
+            "etiqueta": None if eliminado else {
+                "vin": vin_u,
+                "cliente_nombre": cliente_nombre,
+                "placa_actual": placa_actual,
+                "telefono": telefono,
+                "notas": notas,
+            },
+        })
 
     return bp

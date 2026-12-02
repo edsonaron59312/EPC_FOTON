@@ -99,24 +99,34 @@ async function ejecutarAutocompletadoOmnibar(q) {
 
         if (partes.length) {
             html += `<div class="omni-section-label">Repuestos y Ensambles Sugeridos</div>`;
-            html += partes.map(p => `
-                <div class="omni-item" onclick="cerrarOmnibarDropdown(); mostrarDetalle('${escHtml(p.codigo)}')">
-                    <div class="omni-thumb">
-                        ${p.foto_url
-                            ? `<img src="${escHtml(p.foto_url)}" alt="OEM">`
-                            : `<span style="font-size:9.5px; font-weight:700; color:#64748b;">OEM</span>`}
-                    </div>
-                    <div style="flex:1; min-width:0;">
-                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                            <span style="font-family:var(--font-mono); font-weight:700; font-size:12px; color:var(--amber-400);">${escHtml(p.codigo)}</span>
-                            ${p.compatible_vin_activo ? `<span class="media-pill foto" style="font-size:9.5px;">✓ Tu Chasis</span>` : ''}
-                            ${p.tiene_plano ? `<span class="media-pill diag" style="font-size:9.5px;">SVG</span>` : ''}
+            html += partes.map(p => {
+                const stkPill = (p.stock != null && p.stock > 0)
+                    ? `<span class="media-pill foto" style="font-size:9.5px;">📦 ${p.stock}</span>`
+                    : '';
+                const precioPill = (p.precio_pen != null && p.precio_pen > 0)
+                    ? `<span style="font-family:var(--font-mono); font-size:10.5px; font-weight:700; color:var(--emerald-500);">S/ ${Number(p.precio_pen).toFixed(2)}</span>`
+                    : '';
+                return `
+                    <div class="omni-item" onclick="cerrarOmnibarDropdown(); mostrarDetalle('${escHtml(p.codigo)}')">
+                        <div class="omni-thumb">
+                            ${p.foto_url
+                                ? `<img src="${escHtml(p.foto_url)}" alt="OEM">`
+                                : `<span style="font-size:9.5px; font-weight:700; color:#64748b;">OEM</span>`}
                         </div>
-                        <div style="font-size:12px; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(p.nombre)}</div>
+                        <div style="flex:1; min-width:0;">
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <span style="font-family:var(--font-mono); font-weight:700; font-size:12px; color:var(--amber-400);">${escHtml(p.codigo)}</span>
+                                ${p.compatible_vin_activo ? `<span class="media-pill foto" style="font-size:9.5px;">✓ Tu Chasis</span>` : ''}
+                                ${p.tiene_plano ? `<span class="media-pill diag" style="font-size:9.5px;">SVG</span>` : ''}
+                                ${stkPill}
+                                ${precioPill}
+                            </div>
+                            <div style="font-size:12px; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(p.nombre)}</div>
+                        </div>
+                        <span style="font-size:10.5px; color:var(--text-muted); flex-shrink:0;">${escHtml(p.rama)}</span>
                     </div>
-                    <span style="font-size:10.5px; color:var(--text-muted); flex-shrink:0;">${escHtml(p.rama)}</span>
-                </div>
-            `).join('');
+                `;
+            }).join('');
         }
 
         html += `
@@ -142,7 +152,7 @@ async function buscarPiezas(pag = 1) {
     const soloFoto = $('#buscar-check-foto').checked ? '1' : '0';
     const tbody = $('#buscar-tbody');
 
-    tbody.innerHTML = '<tr><td colspan="5" class="placeholder-box">Consultando catálogo en Supabase...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="placeholder-box">Consultando catálogo en Supabase...</td></tr>';
 
     try {
         const url = `/api/buscar?q=${encodeURIComponent(q)}&comercial=${encodeURIComponent(com)}&rama=${encodeURIComponent(rama)}&solo_diagrama=${soloDiag}&solo_foto=${soloFoto}&page=${pag}&per_page=50`;
@@ -169,27 +179,39 @@ async function buscarPiezas(pag = 1) {
         }
 
         if (!d.items || !d.items.length) {
-            tbody.innerHTML = '<tr><td colspan="5" class="placeholder-box">No se encontraron piezas con esos criterios.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="placeholder-box">No se encontraron piezas con esos criterios.</td></tr>';
             return;
         }
 
-        tbody.innerHTML = d.items.map(p => `
-            <tr onclick="mostrarDetalle('${escHtml(p.codigo)}')">
-                <td style="font-family:var(--font-mono); font-weight:700; color:var(--amber-400);">${escHtml(p.codigo)}</td>
-                <td>${escHtml(p.nombre || '—')}</td>
-                <td style="font-size:11px; color:var(--text-muted);">${escHtml(p.rama_ejemplo || '—')}</td>
-                <td style="font-size:11px;">
-                    ${p.tiene_diagrama ? '<span class="media-pill diag">SVG</span> ' : ''}${p.tiene_imagen ? '<span class="media-pill foto">FOTO</span> ' : ''}
-                    ${escHtml((p.comerciales || []).slice(0, 2).join(', '))}${(p.comerciales || []).length > 2 ? '...' : ''}
-                </td>
-                <td style="text-align:center; white-space:nowrap;">
-                    <button class="btn-copy">Ver</button>
-                    <button class="btn-copy" style="color:var(--amber-400);" data-cod="${escHtml(p.codigo)}" data-nom="${escHtml(p.nombre || '')}" onclick="event.stopPropagation(); agregarACotizacion(this.dataset.cod, this.dataset.nom)">+</button>
-                </td>
-            </tr>
-        `).join('');
+        tbody.innerHTML = d.items.map(p => {
+            const thumb = p.foto_url
+                ? `<img src="${escHtml(p.foto_url)}" loading="lazy" alt="OEM" style="width:36px; height:36px; object-fit:contain; background:#fff; border-radius:4px; border:1px solid var(--border-subtle); display:block;">`
+                : `<div style="width:36px; height:36px; border-radius:4px; background:var(--bg-elevated); border:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:center; font-size:9px; color:var(--text-muted); font-weight:700;">OEM</div>`;
+            const stockHtml = (p.stock != null && p.stock > 0)
+                ? `<span class="media-pill foto" title="Disponible en almacén">📦 ${p.stock}</span> `
+                : '';
+            const precioHtml = (p.precio_pen != null && p.precio_pen > 0)
+                ? `<span style="font-family:var(--font-mono); font-weight:700; color:var(--emerald-500); margin-right:4px;">S/ ${Number(p.precio_pen).toFixed(2)}</span>`
+                : '';
+            return `
+                <tr onclick="mostrarDetalle('${escHtml(p.codigo)}')">
+                    <td>${thumb}</td>
+                    <td style="font-family:var(--font-mono); font-weight:700; color:var(--amber-400);">${escHtml(p.codigo)}</td>
+                    <td style="font-weight:500;">${escHtml(p.nombre || '—')}</td>
+                    <td style="font-size:11px; color:var(--text-muted);">${escHtml(p.rama_ejemplo || '—')}</td>
+                    <td style="font-size:11px;">
+                        ${precioHtml}${stockHtml}${p.tiene_diagrama ? '<span class="media-pill diag">SVG</span> ' : ''}${(!p.foto_url && p.tiene_imagen) ? '<span class="media-pill foto">FOTO</span> ' : ''}
+                        <span style="color:var(--text-secondary);">${escHtml((p.comerciales || []).slice(0, 2).join(', '))}${(p.comerciales || []).length > 2 ? '...' : ''}</span>
+                    </td>
+                    <td style="text-align:center; white-space:nowrap;">
+                        <button type="button" class="btn-copy">Ver</button>
+                        <button type="button" class="btn-action-primary" style="padding:3px 8px;" data-cod="${escHtml(p.codigo)}" data-nom="${escHtml(p.nombre || '')}" data-foto="${escHtml(p.foto_url || '')}" onclick="event.stopPropagation(); agregarACotizacion(this.dataset.cod, this.dataset.nom, 1, null, this.dataset.foto)">+ Pedido</button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
     } catch (e) {
-        tbody.innerHTML = '<tr><td colspan="5" class="placeholder-box">Error al consultar el catálogo.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="placeholder-box">Error al consultar el catálogo.</td></tr>';
     }
 }
 
@@ -326,7 +348,7 @@ async function mostrarDetalle(codigo) {
                     </div>
                     <div style="display:flex; gap:5px; flex-shrink:0;">
                         <button class="btn-copy" onclick="copiarTextoSeguro('${escHtml(p.codigo)}', 'OEM copiado')">Copiar</button>
-                        <button class="btn-action-primary" style="padding:5px 10px;" data-cod="${escHtml(p.codigo)}" data-nom="${escHtml(nombrePrincipal)}" onclick="agregarACotizacion(this.dataset.cod, this.dataset.nom)">+ Pedido</button>
+                        <button class="btn-action-primary" style="padding:5px 10px;" data-cod="${escHtml(p.codigo)}" data-nom="${escHtml(nombrePrincipal)}" data-foto="${escHtml((p.imagen_urls && p.imagen_urls[0]) || '')}" onclick="agregarACotizacion(this.dataset.cod, this.dataset.nom, 1, null, this.dataset.foto)">+ Pedido</button>
                     </div>
                 </div>
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; font-size:11px; color:var(--text-secondary);">
@@ -335,6 +357,9 @@ async function mostrarDetalle(codigo) {
                         🔄 ${Number(p.num_modelos || 0)} modelo${Number(p.num_modelos) === 1 ? '' : 's'} · ${Number(p.num_vins || 0).toLocaleString()} VINs ↗
                     </button>
                     ${vinActivo ? `<a href="#" style="color:#60a5fa; text-decoration:none; margin-left:auto; font-weight:600;" onclick="event.preventDefault(); enfocarCodigoEnArbol('${escHtml(p.codigo)}')">Ver en árbol ↵</a>` : ''}
+                </div>
+                <div id="detalle-stock-bar" style="margin-top:8px; padding-top:8px; border-top:1px dashed var(--border-subtle); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:11.5px;">
+                    <span style="color:var(--text-muted); font-size:11px;">Consultando stock y precio...</span>
                 </div>
             </div>
 
@@ -429,9 +454,83 @@ async function mostrarDetalle(codigo) {
                 ` : '<div style="color:var(--text-muted); font-size:12px;">No hay piezas adicionales indexadas en este subgrupo.</div>'}
             </div>
         `;
+        _cargarBarraStockDetalle(p.codigo);
     } catch (e) {
         if (e && e.name === 'AbortError') return;
         panel.innerHTML = `<div class="placeholder-box">Error al cargar detalle: ${escHtml(e.message)}</div>`;
+    }
+}
+
+async function _cargarBarraStockDetalle(codigo) {
+    const box = document.getElementById('detalle-stock-bar');
+    if (!box || !codigo) return;
+    try {
+        const res = await fetch(`/api/inventario/consultar?codigos=${encodeURIComponent(codigo)}`);
+        const d = await res.json();
+        const inv = (d.inventario && d.inventario[codigo]) || null;
+        if (typeof _inventarioCacheMemoria !== 'undefined' && inv) {
+            _inventarioCacheMemoria[codigo] = inv;
+        }
+        const stk = inv ? inv.stock : null;
+        const pPen = inv ? inv.precio_pen : 0;
+        const pUsd = inv ? inv.precio_usd : 0;
+        const ubi = inv ? (inv.ubicacion || '') : '';
+        box.innerHTML = `
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                ${stk != null
+                    ? (stk > 0
+                        ? `<span class="media-pill foto">📦 Stock: ${stk} und</span>`
+                        : `<span style="color:#f87171; font-weight:700; font-size:11px;">📦 Sin stock (0)</span>`)
+                    : `<span style="color:var(--text-muted); font-size:11px;">📦 Stock / precio no asignado</span>`}
+                ${pPen > 0 ? `<span style="font-family:var(--font-mono); font-weight:800; color:var(--emerald-500);">S/ ${Number(pPen).toFixed(2)}</span>` : ''}
+                ${pUsd > 0 ? `<span style="font-family:var(--font-mono); color:var(--text-secondary);">US$ ${Number(pUsd).toFixed(2)}</span>` : ''}
+                ${ubi ? `<span style="font-size:10.5px; color:var(--text-muted);">📍 ${escHtml(ubi)}</span>` : ''}
+            </div>
+            <button type="button" class="btn-copy" style="font-size:10.5px; padding:2px 7px;" onclick="abrirEditorRapidoPrecio('${escHtml(codigo)}')">✏️ Asignar Stock / Precio</button>
+        `;
+    } catch (e) {
+        box.innerHTML = '';
+    }
+}
+
+function abrirEditorRapidoPrecio(codigo) {
+    const box = document.getElementById('detalle-stock-bar');
+    if (!box) return;
+    const prev = (typeof _inventarioCacheMemoria !== 'undefined' && _inventarioCacheMemoria[codigo]) || { stock: 0, precio_pen: 0, precio_usd: 0, ubicacion: '' };
+    box.innerHTML = `
+        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:5px; width:100%;">
+            <input type="number" id="ed-stk-cant" class="input-glass" style="padding:4px 6px; font-size:11px;" placeholder="Stock" value="${prev.stock || 0}">
+            <input type="number" step="0.5" id="ed-stk-pen" class="input-glass" style="padding:4px 6px; font-size:11px;" placeholder="S/ Soles" value="${prev.precio_pen || ''}">
+            <input type="number" step="0.5" id="ed-stk-usd" class="input-glass" style="padding:4px 6px; font-size:11px;" placeholder="US$ Dólar" value="${prev.precio_usd || ''}">
+            <input type="text" id="ed-stk-ubi" class="input-glass" style="padding:4px 6px; font-size:11px;" placeholder="Ubicación" value="${escHtml(prev.ubicacion || '')}">
+        </div>
+        <div style="display:flex; gap:5px; margin-left:auto; margin-top:4px;">
+            <button type="button" class="btn-copy" onclick="_cargarBarraStockDetalle('${escHtml(codigo)}')">Cancelar</button>
+            <button type="button" class="btn-action-primary" style="padding:3px 9px;" onclick="guardarEditorRapidoPrecio('${escHtml(codigo)}')">💾 Guardar</button>
+        </div>
+    `;
+}
+
+async function guardarEditorRapidoPrecio(codigo) {
+    const payload = {
+        codigo_parte: codigo,
+        stock: parseInt((document.getElementById('ed-stk-cant') || {}).value) || 0,
+        precio_pen: parseFloat((document.getElementById('ed-stk-pen') || {}).value) || 0,
+        precio_usd: parseFloat((document.getElementById('ed-stk-usd') || {}).value) || 0,
+        ubicacion: ((document.getElementById('ed-stk-ubi') || {}).value || '').trim()
+    };
+    try {
+        const res = await fetch('/api/inventario/guardar-item', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+            mostrarToast(`Stock y precio guardados para ${codigo}`, 'success');
+            await _cargarBarraStockDetalle(codigo);
+        }
+    } catch (e) {
+        mostrarToast('No se pudo guardar el precio', 'error');
     }
 }
 

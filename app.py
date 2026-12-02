@@ -107,6 +107,13 @@ _RUTAS_CACHE_BUSQUEDA = (
 )
 
 
+_RUTAS_DINAMICAS_SIN_CACHE = (
+    "/api/inventario/",
+    "/api/cotizaciones/",
+    "/api/flota/",
+)
+
+
 @app.after_request
 def optimizar_y_cachear_respuesta_http(response):
     """Aplica cabeceras de Caché Edge CDN (Vercel s-maxage + stale-while-revalidate) y compresión GZIP."""
@@ -114,7 +121,7 @@ def optimizar_y_cachear_respuesta_http(response):
 
     # 1) Políticas de Caché Edge CDN para peticiones de lectura exitosas
     if request.method in ("GET", "HEAD"):
-        if ruta == "/healthz":
+        if ruta == "/healthz" or ruta.startswith(_RUTAS_DINAMICAS_SIN_CACHE):
             response.headers["Cache-Control"] = "no-store"
         elif response.status_code == 200 and ruta.startswith("/static/"):
             if request.args.get("v"):
@@ -1625,6 +1632,8 @@ def api_buscar():
 
         codigos_pag = [p['codigo'] for p in pagina]
         pm_por_codigo = {}
+        fotos_por_codigo = {}
+        inv_por_codigo = {}
         if codigos_pag:
             cur.execute("""
                 SELECT pm.codigo, pm.codigo_vehiculo, pm.rama, pm.diag, m.comercial, m.n_vins_real
@@ -1635,6 +1644,45 @@ def api_buscar():
             for row_pm in cur.fetchall():
                 pm_por_codigo.setdefault(row_pm['codigo'], []).append(row_pm)
 
+            cods_con_foto = [p['codigo'] for p in pagina if p['tiene_foto']]
+            if cods_con_foto and tabla_existe(cur, "fotos_partes_galeria"):
+                cur.execute("""
+                    SELECT DISTINCT ON (codigo_parte) codigo_parte, ruta_foto, codigo_vehiculo
+                    FROM fotos_partes_galeria
+                    WHERE codigo_parte = ANY(%s)
+                    ORDER BY codigo_parte, indice_foto
+                """, (cods_con_foto,))
+                usar_cdn_busq = bool(
+                    SUPABASE_URL
+                    and SUPABASE_STORAGE_ENABLED
+                    and (FORZAR_CLOUD_MEDIA or not FOTOS_PARTES_DIR.exists())
+                )
+                for rf in cur.fetchall():
+                    ruta_f = (rf['ruta_foto'] or '').replace('\\', '/').strip()
+                    if not ruta_f:
+                        continue
+                    partes_f = ruta_f.split('/')
+                    nom_f = partes_f[-1]
+                    if usar_cdn_busq:
+                        fotos_por_codigo[rf['codigo_parte']] = _url_supabase_public(f"fotos_unicas/{Path(nom_f).stem}.webp")
+                    else:
+                        carp_f = partes_f[-2] if len(partes_f) >= 2 else (rf['codigo_vehiculo'] or 'general')
+                        fotos_por_codigo[rf['codigo_parte']] = f"/fotos/{carp_f}/{nom_f}"
+
+            if tabla_existe(cur, "inventario_precios"):
+                cur.execute("""
+                    SELECT codigo_parte, stock, precio_pen, precio_usd, ubicacion
+                    FROM inventario_precios
+                    WHERE codigo_parte = ANY(%s)
+                """, (codigos_pag,))
+                for ri in cur.fetchall():
+                    inv_por_codigo[ri['codigo_parte']] = {
+                        'stock': int(ri['stock'] or 0),
+                        'precio_pen': float(ri['precio_pen'] or 0),
+                        'precio_usd': float(ri['precio_usd'] or 0),
+                        'ubicacion': ri['ubicacion'] or '',
+                    }
+
         items = []
         for p in pagina:
             cod = p['codigo']
@@ -1643,6 +1691,7 @@ def api_buscar():
             comerciales = sorted({r['comercial'] for r in filas_pm if r['comercial']})
             n_vins = sum(r['n_vins_real'] or 0 for r in filas_pm)
             tiene_diag = any(r['diag'] == 1 for r in filas_pm)
+            inv_cod = inv_por_codigo.get(cod) or {}
 
             items.append({
                 'tipo': 'parte',
@@ -1655,8 +1704,13 @@ def api_buscar():
                 'comerciales': comerciales,
                 'vin_ejemplo': None,
                 'tiene_imagen': bool(p['tiene_foto']),
+                'foto_url': fotos_por_codigo.get(cod, ''),
                 'tiene_diagrama': tiene_diag,
                 'tiene_modelo_3d': False,
+                'stock': inv_cod.get('stock'),
+                'precio_pen': inv_cod.get('precio_pen'),
+                'precio_usd': inv_cod.get('precio_usd'),
+                'ubicacion': inv_cod.get('ubicacion', ''),
             })
 
     return jsonify({

@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://optegeuofsgchrsqanxz.supabase.co" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/epc.css?v=10">
+    <link rel="stylesheet" href="/static/css/epc.css?v=11">
 </head>
 <body>
 
@@ -17,7 +17,7 @@
         <div class="brand-area">
             <button type="button" class="btn-copy" onclick="toggleSidebarFlota()" title="Mostrar / ocultar barra lateral de Flota" style="padding:4px 8px; font-size:12px;">☰ Flota</button>
             <span class="brand-logo-mark">F</span>
-            <span>FOTON EPC <span style="color:var(--amber-400);">v2.0</span></span>
+            <span>FOTON EPC <span style="color:var(--amber-400);">v2.5</span></span>
             <span class="badge-system">Enterprise · Supabase Cloud</span>
         </div>
         <div class="header-actions">
@@ -26,10 +26,11 @@
                 <strong id="chip-vin-activo" style="color: var(--amber-400); font-family: var(--font-mono);">NINGUNO</strong>
             </div>
             <button type="button" class="btn-copy" id="btn-tema-toggle" onclick="toggleTemaVisual()" title="Cambiar entre Modo Oscuro Carbono y Modo Claro Industrial de Mostrador">☀️ Claro</button>
+            <button type="button" class="btn-copy" onclick="toggleModalCotizacion('stock')" title="Importar o editar Stock y Precios de almacén (Excel/CSV)">📦 Stock</button>
             <button type="button" class="btn-copy" onclick="compartirEnlaceActual()" title="Copiar enlace directo a la vista actual">🔗 Enlace</button>
             <button type="button" class="btn-action-blueprint" style="padding:5px 10px;" onclick="toggleAgente()" title="Abrir / cerrar Asesor Experto de Ventas y Visión IA">🤖 Asesor IA</button>
             <button type="button" class="btn-action-primary" onclick="toggleModalCotizacion()" style="display:flex; align-items:center; gap:6px; padding:6px 12px;">
-                🛒 Lista de Pedido (<span id="badge-cotizacion-count">0</span>)
+                🛒 Proforma (<span id="badge-cotizacion-count">0</span>)
             </button>
         </div>
     </header>
@@ -160,15 +161,16 @@
                     <table class="table-enterprise">
                         <thead>
                             <tr>
-                                <th style="width: 20%;">Código OEM</th>
-                                <th style="width: 34%;">Descripción Técnica</th>
-                                <th style="width: 20%;">Sistema</th>
-                                <th style="width: 14%;">Compatibilidad</th>
+                                <th style="width: 7%;">Foto</th>
+                                <th style="width: 18%;">Código OEM</th>
+                                <th style="width: 29%;">Descripción Técnica</th>
+                                <th style="width: 17%;">Sistema</th>
+                                <th style="width: 17%;">Compatibilidad / Stock</th>
                                 <th style="width: 12%; text-align: center;">Acción</th>
                             </tr>
                         </thead>
                         <tbody id="buscar-tbody">
-                            <tr><td colspan="5" class="placeholder-box">Ingresa un código OEM, descripción o chasis para comenzar.</td></tr>
+                            <tr><td colspan="6" class="placeholder-box">Ingresa un código OEM, descripción o chasis para comenzar.</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -368,9 +370,9 @@
 
     <div id="toast-container"></div>
 
-    <script src="/static/js/core.js?v=10"></script>
-    <script src="/static/js/flota-arbol.js?v=10"></script>
-    <script src="/static/js/detalle-visor.js?v=10"></script>
-    <script src="/static/js/cotizador-agente.js?v=10"></script>
+    <script src="/static/js/core.js?v=11"></script>
+    <script src="/static/js/flota-arbol.js?v=11"></script>
+    <script src="/static/js/detalle-visor.js?v=11"></script>
+    <script src="/static/js/cotizador-agente.js?v=11"></script>
 </body>
 </html>
