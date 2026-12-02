@@ -291,6 +291,138 @@ let _familiasBjCache = null;
 let _kitsRespuestaCache = {};
 let _textosRespuestaCache = {};
 let _msgAgenteSeq = 0;
+let _imagenesPendientesAgente = []; // [{ id, dataUrl, mime_type, data_base64, nombre }]
+
+function abrirEscanerFotoIA() {
+    const p = document.getElementById('agente-panel');
+    const launcher = document.getElementById('agente-launcher');
+    if (p && !p.classList.contains('open')) {
+        p.classList.add('open');
+        p.classList.remove('minimized');
+        if (launcher) launcher.style.display = 'flex';
+        actualizarContextoAgenteUI();
+    } else if (p && p.classList.contains('minimized')) {
+        minimizarAgente(false);
+    }
+    dispararSelectorImagenAgente();
+}
+
+function dispararSelectorImagenAgente() {
+    const p = document.getElementById('agente-panel');
+    if (p && p.classList.contains('minimized')) minimizarAgente(false);
+    const fi = document.getElementById('agente-file-input');
+    if (fi) {
+        fi.value = '';
+        fi.click();
+    }
+}
+
+function _comprimirArchivoImagen(file, maxLado = 1600, calidad = 0.84) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
+        reader.onload = ev => {
+            const img = new Image();
+            img.onerror = () => reject(new Error('Formato de imagen inválido'));
+            img.onload = () => {
+                let w = img.naturalWidth || img.width;
+                let h = img.naturalHeight || img.height;
+                if (w > maxLado || h > maxLado) {
+                    if (w >= h) {
+                        h = Math.round((h * maxLado) / w);
+                        w = maxLado;
+                    } else {
+                        w = Math.round((w * maxLado) / h);
+                        h = maxLado;
+                    }
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, w, h);
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
+                ctx.drawImage(img, 0, 0, w, h);
+                const dataUrl = canvas.toDataURL('image/jpeg', calidad);
+                const comaIdx = dataUrl.indexOf(',');
+                resolve({
+                    id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    dataUrl,
+                    mime_type: 'image/jpeg',
+                    data_base64: comaIdx >= 0 ? dataUrl.slice(comaIdx + 1) : dataUrl,
+                    nombre: file.name || 'foto_whatsapp.jpg',
+                });
+            };
+            img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+async function manejarArchivosImagenAgente(fileList) {
+    const archivos = [...(fileList || [])].filter(f => f && f.type && f.type.startsWith('image/'));
+    if (!archivos.length) return;
+
+    const p = document.getElementById('agente-panel');
+    const launcher = document.getElementById('agente-launcher');
+    if (p && !p.classList.contains('open')) {
+        p.classList.add('open');
+        p.classList.remove('minimized');
+        if (launcher) launcher.style.display = 'flex';
+        actualizarContextoAgenteUI();
+    } else if (p && p.classList.contains('minimized')) {
+        minimizarAgente(false);
+    }
+
+    for (const f of archivos) {
+        if (_imagenesPendientesAgente.length >= 3) {
+            mostrarToast('Máximo 3 fotos por consulta', 'info');
+            break;
+        }
+        try {
+            const procesada = await _comprimirArchivoImagen(f);
+            _imagenesPendientesAgente.push(procesada);
+        } catch (err) {
+            mostrarToast('No se pudo procesar una de las imágenes', 'error');
+        }
+    }
+    renderizarBarraAdjuntosAgente();
+    const inp = document.getElementById('agente-input');
+    if (inp) inp.focus();
+}
+
+function quitarImagenPendienteAgente(idImg) {
+    _imagenesPendientesAgente = _imagenesPendientesAgente.filter(x => x.id !== idImg);
+    renderizarBarraAdjuntosAgente();
+}
+
+function renderizarBarraAdjuntosAgente() {
+    const bar = document.getElementById('agente-adjuntos-bar');
+    const btnEnviar = document.getElementById('agente-btn-enviar');
+    if (!bar) return;
+    if (!_imagenesPendientesAgente.length) {
+        bar.style.display = 'none';
+        bar.innerHTML = '';
+        if (btnEnviar) btnEnviar.textContent = 'Consultar';
+        return;
+    }
+    bar.style.display = 'flex';
+    if (btnEnviar) btnEnviar.textContent = `Escanear (${_imagenesPendientesAgente.length})`;
+    bar.innerHTML = `
+        ${_imagenesPendientesAgente.map(im => `
+            <div class="agente-adjunto-item" title="Foto lista para escanear con IA">
+                <img src="${im.dataUrl}" alt="Vista previa" onclick="abrirLightbox('${im.dataUrl}')">
+                <button type="button" class="agente-adjunto-remove" onclick="quitarImagenPendienteAgente('${im.id}')" title="Quitar foto">✕</button>
+            </div>
+        `).join('')}
+        <div style="font-size:11px; color:var(--text-secondary); line-height:1.35;">
+            <strong style="color:var(--amber-400);">${_imagenesPendientesAgente.length}/3 foto${_imagenesPendientesAgente.length === 1 ? '' : 's'} lista${_imagenesPendientesAgente.length === 1 ? '' : 's'}</strong><br>
+            Pulsa <b>Enter</b> o <b>Escanear</b> (o agrega una nota opcional).
+        </div>
+    `;
+}
 
 function actualizarContextoAgenteUI() {
     const bar = document.getElementById('agente-ctx-bar');
@@ -439,12 +571,14 @@ function copiarRespuestaWhatsApp(msgId) {
 
 function limpiarChatAgente() {
     _historialAgente = [];
+    _imagenesPendientesAgente = [];
+    renderizarBarraAdjuntosAgente();
     const box = document.getElementById('agente-mensajes');
     if (box) {
         box.innerHTML = `
             <div class="msg-bubble bot">
                 <strong>Conversación reiniciada.</strong><br>
-                Elige un modelo en <strong>«🎯 Elegir Modelo / BJ»</strong> o indícame qué repuesto o kit necesitas cotizar.
+                Pega una foto con <strong><code>Ctrl + V</code></strong> (tarjeta VIN, código OEM o pieza usada), usa <strong>📷</strong> o elige un modelo en <strong>«🎯 Elegir Modelo / BJ»</strong>.
             </div>
         `;
     }
@@ -492,26 +626,47 @@ async function enviarConsultaAgente() {
     const input = document.getElementById('agente-input');
     const btn = document.getElementById('agente-btn-enviar');
     const txt = input.value.trim();
-    if (!txt) return;
+    const fotosEnviar = [..._imagenesPendientesAgente];
+
+    if (!txt && !fotosEnviar.length) return;
 
     _agenteOcupado = true;
     if (btn) btn.disabled = true;
+    _imagenesPendientesAgente = [];
+    renderizarBarraAdjuntosAgente();
     actualizarContextoAgenteUI();
 
     const box = document.getElementById('agente-mensajes');
     const userBubble = document.createElement('div');
     userBubble.className = 'msg-bubble user';
-    userBubble.textContent = txt;
+
+    let htmlUser = '';
+    if (fotosEnviar.length) {
+        htmlUser += `<div class="user-photos-row">${fotosEnviar.map(f => `<img src="${f.dataUrl}" alt="Foto enviada" onclick="abrirLightbox('${f.dataUrl}')" title="Clic para ampliar foto enviada">`).join('')}</div>`;
+    }
+    if (txt) {
+        htmlUser += `<div>${escHtml(txt)}</div>`;
+    } else if (fotosEnviar.length) {
+        htmlUser += `<div style="font-size:11.5px; opacity:0.9;">📸 Escanear fotografía${fotosEnviar.length > 1 ? 's' : ''} con IA</div>`;
+    }
+    userBubble.innerHTML = htmlUser;
     box.appendChild(userBubble);
     input.value = '';
 
     const bot = document.createElement('div');
     bot.className = 'msg-bubble bot';
-    bot.innerHTML = `<span class="typing-dots"><span></span><span></span><span></span></span> <span style="color:var(--text-secondary);">Analizando serie BJ, traduciendo términos y consultando Supabase...</span>`;
+    const leyendaCarga = fotosEnviar.length
+        ? 'Escaneando fotografía con Visión IA (OCR VIN ISO-3779 / códigos OEM / geometría de pieza)...'
+        : 'Analizando serie BJ, traduciendo términos y consultando Supabase...';
+    bot.innerHTML = `<span class="typing-dots"><span></span><span></span><span></span></span> <span style="color:var(--text-secondary);">${leyendaCarga}</span>`;
     box.appendChild(bot);
     box.scrollTop = box.scrollHeight;
 
     try {
+        const payloadImagenes = fotosEnviar.map(f => ({
+            mime_type: f.mime_type,
+            data_base64: f.data_base64,
+        }));
         const res = await fetch('/api/agente/consultar', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -519,7 +674,8 @@ async function enviarConsultaAgente() {
                 consulta: txt,
                 vin_contexto: vinActivo || '',
                 parte_contexto: parteActiva || '',
-                historial: _historialAgente.slice(-6)
+                historial: _historialAgente.slice(-6),
+                imagenes: payloadImagenes,
             })
         });
         const d = await res.json();
@@ -528,11 +684,40 @@ async function enviarConsultaAgente() {
         } else {
             const msgId = `m${++_msgAgenteSeq}`;
             const respTxt = d.respuesta || 'Sin respuesta.';
-            _historialAgente.push({ role: 'user', text: txt });
+            const histUserTxt = txt || (fotosEnviar.length ? '[Fotografía enviada al escáner IA]' : '');
+            _historialAgente.push({ role: 'user', text: histUserTxt });
             _historialAgente.push({ role: 'model', text: respTxt });
             _textosRespuestaCache[msgId] = respTxt;
 
-            let htmlFinal = _formatearMarkdownAgente(respTxt);
+            // Ejecutar acción automática inteligente en pantalla (ej. activar VIN leído en tarjeta o abrir ficha OEM)
+            if (d.accion_automatica) {
+                if (d.accion_automatica.tipo === 'seleccionar_vin' && d.accion_automatica.vin) {
+                    const nuevoVin = d.accion_automatica.vin;
+                    if (!vinActivo || vinActivo.toUpperCase() !== nuevoVin.toUpperCase()) {
+                        cargarVinDirecto(nuevoVin).then(() => {
+                            actualizarContextoAgenteUI();
+                            mostrarToast(`🚛 Chasis activado por IA: ${d.accion_automatica.modelo_comercial || nuevoVin}`, 'success');
+                        });
+                    }
+                } else if (d.accion_automatica.tipo === 'mostrar_parte' && d.accion_automatica.codigo) {
+                    mostrarDetalle(d.accion_automatica.codigo);
+                }
+            }
+
+            let htmlFinal = '';
+            if (d.escaneo_ia && d.escaneo_ia.titulo) {
+                htmlFinal += `
+                    <div class="escaneo-ia-banner">
+                        <span style="font-size:16px;">${escHtml(d.escaneo_ia.icono || '📸')}</span>
+                        <div style="min-width:0;">
+                            <div style="font-weight:700; color:#6ee7b7;">${escHtml(d.escaneo_ia.titulo)}</div>
+                            ${d.escaneo_ia.detalle ? `<div style="color:var(--text-secondary); font-size:10.5px; overflow:hidden; text-overflow:ellipsis;">${escHtml(d.escaneo_ia.detalle)}</div>` : ''}
+                        </div>
+                    </div>
+                `;
+            }
+
+            htmlFinal += _formatearMarkdownAgente(respTxt);
 
             if (d.vins_sugeridos && d.vins_sugeridos.length) {
                 htmlFinal += `
@@ -643,6 +828,41 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     $('#buscador').addEventListener('input', debouncedBuscarGeneral);
     $('#filtro-vehiculo').addEventListener('input', e => filtrarVehiculosSidebar(e.target.value));
+
+    // Escucha global de Ctrl+V para pegar capturas/fotos de WhatsApp directo al Escáner IA
+    document.addEventListener('paste', ev => {
+        const items = ev.clipboardData && ev.clipboardData.items ? [...ev.clipboardData.items] : [];
+        const imgFiles = items
+            .filter(it => it.kind === 'file' && it.type && it.type.startsWith('image/'))
+            .map(it => it.getAsFile())
+            .filter(Boolean);
+        if (imgFiles.length) {
+            ev.preventDefault();
+            manejarArchivosImagenAgente(imgFiles);
+            mostrarToast('📸 Imagen pegada desde portapapeles lista para escanear', 'info');
+        }
+    });
+
+    // Soporte Drag & Drop sobre el panel del Asesor IA
+    const panelAg = document.getElementById('agente-panel');
+    if (panelAg) {
+        panelAg.addEventListener('dragover', ev => {
+            ev.preventDefault();
+            panelAg.classList.add('drag-over');
+        });
+        panelAg.addEventListener('dragleave', ev => {
+            if (!panelAg.contains(ev.relatedTarget)) {
+                panelAg.classList.remove('drag-over');
+            }
+        });
+        panelAg.addEventListener('drop', ev => {
+            ev.preventDefault();
+            panelAg.classList.remove('drag-over');
+            if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+                manejarArchivosImagenAgente(ev.dataTransfer.files);
+            }
+        });
+    }
 
     const params = new URLSearchParams(window.location.search);
     const urlVin = params.get('vin');

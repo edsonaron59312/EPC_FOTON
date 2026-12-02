@@ -804,3 +804,116 @@ header.enterprise-header {
 @media (max-width: 1180px) {
     .svg-selected-hud { left: 16px; bottom: 56px; flex-wrap: wrap; }
 }
+
+/* ============================================================================
+   ESCÁNER VISUAL IA MULTIMODAL (CTRL+V WHATSAPP, DRAG & DROP Y MINIATURAS)
+   ============================================================================ */
+.agente-btn-cam {
+    background: var(--bg-card);
+    border: 1px solid var(--border-strong);
+    color: var(--amber-400);
+    width: 36px;
+    height: 36px;
+    border-radius: 6px;
+    font-size: 16px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.15s;
+}
+.agente-btn-cam:hover {
+    background: rgba(245, 158, 11, 0.18);
+    border-color: var(--amber-500);
+    transform: translateY(-1px);
+}
+
+.agente-adjuntos-bar {
+    padding: 8px 12px;
+    background: rgba(15, 23, 42, 0.95);
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+}
+
+.agente-adjunto-item {
+    position: relative;
+    width: 58px;
+    height: 58px;
+    border-radius: 6px;
+    border: 1.5px solid var(--amber-500);
+    overflow: hidden;
+    background: #000;
+    flex-shrink: 0;
+}
+.agente-adjunto-item img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.agente-adjunto-remove {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(0, 0, 0, 0.82);
+    color: #fff;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.agente-adjunto-remove:hover { background: var(--rose-500); }
+
+.agente-drop-overlay {
+    display: none;
+    position: absolute;
+    inset: 44px 8px 8px 8px;
+    background: rgba(9, 13, 22, 0.93);
+    border: 2px dashed var(--amber-400);
+    border-radius: 10px;
+    z-index: 50;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 20px;
+    pointer-events: none;
+}
+#agente-panel.drag-over .agente-drop-overlay { display: flex; }
+
+.user-photos-row {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+}
+.user-photos-row img {
+    width: 76px;
+    height: 76px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    cursor: zoom-in;
+    background: #000;
+}
+
+.escaneo-ia-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    border-radius: 6px;
+    padding: 6px 10px;
+    margin-bottom: 8px;
+    font-size: 11px;
+}

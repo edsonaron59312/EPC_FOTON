@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://optegeuofsgchrsqanxz.supabase.co" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/epc.css?v=8">
+    <link rel="stylesheet" href="/static/css/epc.css?v=9">
 </head>
 <body>
 
@@ -58,6 +58,9 @@
                     <input type="text" id="buscador" class="input-glass" placeholder="Buscar repuesto por código OEM, descripción técnica o VIN...">
                     <span class="kbd-hint">Ctrl + K</span>
                 </div>
+                <button type="button" class="btn-action-blueprint" style="display:flex; align-items:center; gap:5px; white-space:nowrap; padding:6px 11px; flex-shrink:0;" onclick="abrirEscanerFotoIA()" title="Pega (Ctrl+V) o sube foto de WhatsApp: Tarjeta de Propiedad VIN, Etiqueta OEM o Pieza">
+                    📸 Escáner Foto / VIN
+                </button>
                 <div style="display: flex; gap: 6px; overflow-x: auto;" id="recent-vins-wrap"></div>
             </div>
 
@@ -298,30 +301,39 @@
             <div id="agente-modelos-lista"><div style="color:var(--text-muted); font-size:11px;">Cargando catálogo de series BJ...</div></div>
         </div>
         <div class="agente-quick-prompts">
+            <button class="agente-prompt-pill" style="border-color:rgba(59,130,246,0.5); color:#93c5fd;" onclick="dispararSelectorImagenAgente()">📸 Subir foto / VIN</button>
             <button class="agente-prompt-pill" onclick="lanzarPromptRapido('¿Qué modelos y series BJ manejamos? Oriéntame para escoger')">🎯 ¿Qué modelos BJ hay?</button>
             <button class="agente-prompt-pill" onclick="lanzarPromptRapido('Necesito el kit de embrague completo y bombín para este vehículo')">🔧 Kit embrague</button>
             <button class="agente-prompt-pill" onclick="lanzarPromptRapido('Cotízame pastillas y discos de freno compatibles')">🛑 Frenos y pastillas</button>
             <button class="agente-prompt-pill" onclick="lanzarPromptRapido('Ármame el kit completo de filtros de mantenimiento (aceite, aire y combustible)')">🛢️ Kit filtros</button>
             <button class="agente-prompt-pill" onclick="lanzarPromptRapido('Parachoques delantero, faros y espejos retrovisores')">💡 Faros y carrocería</button>
-            <button class="agente-prompt-pill" onclick="lanzarPromptRapido('Amortiguadores, muelles y terminales de dirección')">🔩 Suspensión y dirección</button>
+        </div>
+        <div class="agente-drop-overlay" id="agente-drop-overlay">
+            <div style="font-size:26px; margin-bottom:6px;">📸</div>
+            <div style="font-weight:700; color:var(--amber-400); font-size:13px;">Suelta aquí la foto de WhatsApp</div>
+            <div style="font-size:11px; color:var(--text-secondary); margin-top:3px;">Tarjeta de propiedad (VIN), etiqueta de repuesto, pieza usada o lista de pedido</div>
         </div>
         <div class="agente-body" id="agente-mensajes">
             <div class="msg-bubble bot">
-                <strong>¡Hola! Soy tu Asesor Experto de Ventas y Catálogo FOTON.</strong><br>
-                Si el cliente no trae el VIN, toca <strong>«🎯 Elegir Modelo / BJ»</strong> arriba (ej. <code>BJ2037</code> Tunland, <code>BJ5038</code> Toano, <code>BJ1065</code> Aumark, <code>BJ4269</code> Auman) o pregúntame directo qué modelos manejamos y qué repuesto necesitas.
+                <strong>¡Hola! Soy tu Asesor Experto de Ventas y Visión IA FOTON.</strong><br>
+                • Pega con <strong><code>Ctrl + V</code></strong> o sube (<strong>📷</strong>) fotos de WhatsApp: <em>tarjeta de propiedad / placa VIN</em>, <em>código OEM grabado</em> o la <em>pieza vieja</em>.<br>
+                • Si el cliente no tiene VIN, toca <strong>«🎯 Elegir Modelo / BJ»</strong> arriba.
             </div>
         </div>
+        <div id="agente-adjuntos-bar" class="agente-adjuntos-bar" style="display:none;"></div>
         <div class="agente-footer">
-            <input type="text" id="agente-input" placeholder="Ej: bombín para Tunland BJ2037, kit filtros Aumark, placa..." onkeydown="if(event.key==='Enter') enviarConsultaAgente()">
+            <input type="file" id="agente-file-input" accept="image/*" multiple style="display:none;" onchange="manejarArchivosImagenAgente(this.files)">
+            <button type="button" id="agente-btn-camara" class="agente-btn-cam" onclick="dispararSelectorImagenAgente()" title="Adjuntar o tomar foto de pieza, etiqueta OEM o tarjeta VIN (también puedes pegar con Ctrl+V)">📷</button>
+            <input type="text" id="agente-input" placeholder="Pega una foto (Ctrl+V) o escribe tu consulta..." onkeydown="if(event.key==='Enter') enviarConsultaAgente()">
             <button id="agente-btn-enviar" onclick="enviarConsultaAgente()">Consultar</button>
         </div>
     </div>
 
     <div id="toast-container"></div>
 
-    <script src="/static/js/core.js?v=8"></script>
-    <script src="/static/js/flota-arbol.js?v=8"></script>
-    <script src="/static/js/detalle-visor.js?v=8"></script>
-    <script src="/static/js/cotizador-agente.js?v=8"></script>
+    <script src="/static/js/core.js?v=9"></script>
+    <script src="/static/js/flota-arbol.js?v=9"></script>
+    <script src="/static/js/detalle-visor.js?v=9"></script>
+    <script src="/static/js/cotizador-agente.js?v=9"></script>
 </body>
 </html>

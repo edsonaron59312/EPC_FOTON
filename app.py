@@ -2076,14 +2076,19 @@ def api_agente_modelos_bj():
 
 @app.route('/api/agente/consultar', methods=['POST'])
 def api_agente_consultar():
-    datos = request.get_json() or {}
+    datos = request.get_json(silent=True) or {}
     pregunta = (datos.get("consulta") or "").strip()
     vin_contexto = (datos.get("vin_contexto") or "").strip()
     parte_contexto = (datos.get("parte_contexto") or "").strip()
     historial = datos.get("historial") or []
+    imagenes = datos.get("imagenes") or []
 
-    if not pregunta:
-        return jsonify({"error": "Consulta vacía"}), 400
+    if not pregunta and not imagenes:
+        return jsonify({"error": "Escribe una consulta o pega/adjunta una fotografía (Ctrl+V)"}), 400
+
+    if not _MAPA_VIN:
+        with get_db(readonly=True) as cur:
+            _cargar_vins_en_memoria(cur)
 
     try:
         resultado = ejecutar_consulta_agente(
@@ -2096,6 +2101,7 @@ def api_agente_consultar():
             urls_fotos_fn=urls_fotos,
             diagramas_c3d_fn=diagramas_c3d,
             obtener_bom_fn=obtener_bom_subgrupo,
+            imagenes=imagenes,
         )
         return jsonify(resultado)
     except Exception as e:
