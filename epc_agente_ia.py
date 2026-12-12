@@ -412,13 +412,47 @@ def ejecutar_consulta_agente(
                 break
         return seleccion
 
+    _SINONIMOS_TECNICOS = {
+        "collarin": ["cojinete de desembrague", "rodamiento de desembrague", "release bearing"],
+        "prensa": ["plato de presion", "cubierta de embrague", "pressure plate"],
+        "bombin": ["cilindro esclavo", "cilindro auxiliar", "slave cylinder"],
+        "reten": ["sello de aceite", "retenedor", "oil seal"],
+        "retenedor": ["sello de aceite", "reten", "oil seal"],
+        "empaque": ["empaquetadura", "junta", "gasket"],
+        "empaquetadura": ["junta", "empaque", "gasket"],
+        "faro": ["farol", "lampara", "headlamp"],
+        "pastillas": ["pastilla de freno", "brake pad"],
+        "zapatas": ["zapata de freno", "brake shoe"],
+        "radiador": ["radiator", "nucleo de radiador"],
+        "culata": ["cabezote", "tapa de cilindros", "cylinder head"],
+        "cardan": ["arbol de transmision", "eje cardan", "propeller shaft"],
+        "amortiguador": ["shock absorber", "amortiguador"],
+        "parachoques": ["parachoque", "defensa", "bumper"],
+        "parachoque": ["parachoques", "defensa", "bumper"],
+    }
+
     def buscar_repuestos_epc(terminos_busqueda: List[str], solo_vehiculo_activo: bool = True) -> list:
-        """Busca repuestos en el catálogo PostgreSQL usando una lista de términos en español e inglés (o códigos OEM).
+        """Busca repuestos en el catálogo PostgreSQL usando una lista de términos en español e inglés (o códigos OEM),
+        con ranking por relevancia, expansión de sinónimos técnicos y consulta de stock/precio.
         Si solo_vehiculo_activo es True y hay un VIN activo, filtra estrictamente para el chasis actual."""
         try:
-            terminos = [str(t).strip() for t in (terminos_busqueda or []) if t and len(str(t).strip()) >= 2][:8]
-            if not terminos:
+            terminos_base = [str(t).strip() for t in (terminos_busqueda or []) if t and len(str(t).strip()) >= 2][:6]
+            if not terminos_base:
                 return []
+
+            terminos = list(terminos_base)
+            for tb in terminos_base:
+                tl = tb.lower()
+                for clave_s, syns in _SINONIMOS_TECNICOS.items():
+                    if clave_s in tl:
+                        for sy in syns:
+                            if sy not in terminos and len(terminos) < 12:
+                                terminos.append(sy)
+
+            pide_ferreteria = any(
+                w in " ".join(terminos_base).lower()
+                for w in ("perno", "tuerca", "arandela", "tornillo", "abrazadera", "seguro", "pasador", "grapa")
+            )
 
             if tiene_imagenes and not escaneo_ia:
                 escaneo_ia.update({
@@ -426,6 +460,33 @@ def ejecutar_consulta_agente(
                     "titulo": "Identificación visual de repuesto",
                     "detalle": "Contrastado contra galería fotográfica y planos Foton",
                 })
+
+            def _puntuar_candidato(cod: str, nom: str, es_bom: bool) -> int:
+                cod_up = (cod or "").upper()
+                nom_low = (nom or "").lower()
+                score = 80 if es_bom else 0
+                for tb in terminos_base:
+                    tb_low = tb.lower()
+                    tb_norm = _norm_cod(tb)
+                    if tb_norm and cod_up == tb_norm:
+                        score += 1000
+                    elif tb_norm and tb_norm in cod_up:
+                        score += 350
+                    if tb_low in nom_low:
+                        score += 140
+                    else:
+                        palabras = [p for p in tb_low.split() if len(p) >= 3]
+                        hits = sum(1 for p in palabras if p in nom_low)
+                        score += hits * 45
+                for t_ex in terminos:
+                    if t_ex.lower() in nom_low:
+                        score += 55
+                if not pide_ferreteria:
+                    if re.match(r"^[QSL][0-9]", cod_up):
+                        score -= 160
+                    elif any(fw in nom_low for fw in ("perno ", "tuerca ", "arandela ", "tornillo ")):
+                        score -= 120
+                return score
 
             resultados = []
             with get_db_fn(readonly=True) as cur:
@@ -442,7 +503,7 @@ def ejecutar_consulta_agente(
                         WHERE cp.codigo_vehiculo = %s
                           AND cp.codigo_parte <> ''
                           AND ({' OR '.join(clauses)})
-                        LIMIT 20
+                        LIMIT 60
                     """, params)
                     filas = cur.fetchall()
 
@@ -461,48 +522,60 @@ def ejecutar_consulta_agente(
                         WHERE b.codigo_vehiculo = %s
                           AND b.codigo_parte <> ''
                           AND ({' OR '.join(clauses_bom)})
-                        LIMIT 15
+                        LIMIT 45
                     """, params_bom)
                     filas_bom = cur.fetchall()
 
-                    vistos = set()
+                    candidatos_map = {}
                     for r in filas_bom:
                         cod = r["codigo_parte"]
-                        if cod in vistos:
-                            continue
-                        vistos.add(cod)
-                        rama_es, _ = canonizar_rama(r["rama"] or "")
-                        _registrar_candidato(cod, r["nombre_parte"], r["rama"], r["codigo_subgrupo"], r["globo"], r["cantidad"])
-                        resultados.append({
-                            "codigo_oem": cod,
-                            "nombre": r["nombre_parte"],
-                            "sistema": rama_es,
-                            "codigo_subgrupo": r["codigo_subgrupo"] or "",
-                            "globo_plano": r["globo"] or "",
-                            "cantidad_sugerida": r["cantidad"] or "1",
-                            "compatible_chasis_activo": True,
-                        })
+                        sc = _puntuar_candidato(cod, r["nombre_parte"], True)
+                        if cod not in candidatos_map or sc > candidatos_map[cod]["_score"]:
+                            rama_es, _ = canonizar_rama(r["rama"] or "")
+                            candidatos_map[cod] = {
+                                "_score": sc,
+                                "codigo_oem": cod,
+                                "nombre": r["nombre_parte"],
+                                "sistema": rama_es,
+                                "rama_raw": r["rama"] or "",
+                                "codigo_subgrupo": r["codigo_subgrupo"] or "",
+                                "globo_plano": r["globo"] or "",
+                                "cantidad_sugerida": r["cantidad"] or "1",
+                                "compatible_chasis_activo": True,
+                            }
 
                     for r in filas:
                         cod = r["codigo_parte"]
-                        if cod in vistos:
+                        sc = _puntuar_candidato(cod, r["nombre_parte"], False)
+                        if cod in candidatos_map:
                             continue
-                        vistos.add(cod)
                         sub_c = (r["codigo_subgrupo"] or "").strip()
                         if not sub_c and "(" in (r["subgrupo"] or ""):
                             m = re.search(r"\(([A-Za-z0-9._\-]{5,})\)\s*$", r["subgrupo"] or "")
                             if m:
                                 sub_c = m.group(1)
                         rama_es, _ = canonizar_rama(r["rama"] or "")
-                        _registrar_candidato(cod, r["nombre_parte"], r["rama"], sub_c)
-                        resultados.append({
+                        candidatos_map[cod] = {
+                            "_score": sc,
                             "codigo_oem": cod,
                             "nombre": r["nombre_parte"],
                             "sistema": rama_es,
+                            "rama_raw": r["rama"] or "",
                             "subgrupo_nombre": r["subgrupo"] or "",
                             "codigo_subgrupo": sub_c,
+                            "globo_plano": "",
+                            "cantidad_sugerida": "1",
                             "compatible_chasis_activo": True,
-                        })
+                        }
+
+                    ordenados = sorted(candidatos_map.values(), key=lambda x: (-x["_score"], x["codigo_oem"]))[:18]
+                    for item in ordenados:
+                        _registrar_candidato(
+                            item["codigo_oem"], item["nombre"], item.pop("rama_raw", ""),
+                            item["codigo_subgrupo"], item.get("globo_plano", ""), item.get("cantidad_sugerida", "1")
+                        )
+                        item.pop("_score", None)
+                        resultados.append(item)
                     return resultados[:22]
 
                 clauses_g = []
