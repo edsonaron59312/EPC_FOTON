@@ -9,28 +9,46 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://optegeuofsgchrsqanxz.supabase.co" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/epc.css?v=12">
+    <link rel="stylesheet" href="/static/css/epc.css?v=13">
 </head>
 <body>
 
     <header class="enterprise-header">
         <div class="brand-area">
-            <button type="button" class="btn-copy" onclick="toggleSidebarFlota()" title="Mostrar / ocultar barra lateral de Flota" style="padding:4px 8px; font-size:12px;">☰ Flota</button>
+            <button type="button" class="btn-ghost-icon" onclick="toggleSidebarFlota()" title="Mostrar / ocultar barra lateral de Flota">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+                <span>Flota</span>
+            </button>
+            <div class="brand-divider"></div>
             <span class="brand-logo-mark">F</span>
-            <span>FOTON EPC <span style="color:var(--amber-400);">v2.5</span></span>
-            <span class="badge-system">Enterprise · Supabase Cloud</span>
+            <span class="brand-title">FOTON EPC <span class="brand-version">STUDIO</span></span>
+            <span class="badge-system"><span class="status-dot"></span>Cloud</span>
         </div>
         <div class="header-actions">
-            <div class="header-vin-pill">
-                <span>Chasis Activo:</span>
-                <strong id="chip-vin-activo" style="color: var(--amber-400); font-family: var(--font-mono);">NINGUNO</strong>
+            <div class="header-vin-pill" title="Chasis activo en sesión">
+                <span class="pill-label">VIN</span>
+                <strong id="chip-vin-activo" class="pill-value">NINGUNO</strong>
             </div>
-            <button type="button" class="btn-copy" id="btn-tema-toggle" onclick="toggleTemaVisual()" title="Cambiar entre Modo Oscuro Carbono y Modo Claro Industrial de Mostrador">☀️ Claro</button>
-            <button type="button" class="btn-copy" onclick="toggleModalCotizacion('stock')" title="Importar o editar Stock y Precios de almacén (Excel/CSV)">📦 Stock</button>
-            <button type="button" class="btn-copy" onclick="compartirEnlaceActual()" title="Copiar enlace directo a la vista actual">🔗 Enlace</button>
-            <button type="button" class="btn-action-blueprint" style="padding:5px 10px;" onclick="toggleAgente()" title="Abrir / cerrar Asesor Experto de Ventas y Visión IA">🤖 Asesor IA</button>
+            <button type="button" class="btn-ghost-icon" id="btn-tema-toggle" onclick="toggleTemaVisual()" title="Cambiar tema Claro / Oscuro">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                <span>Claro</span>
+            </button>
+            <button type="button" class="btn-ghost-icon" onclick="toggleModalCotizacion('stock')" title="Importar o editar Stock y Precios (Excel/CSV)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+                <span>Stock</span>
+            </button>
+            <button type="button" class="btn-ghost-icon" onclick="compartirEnlaceActual()" title="Copiar enlace directo a la vista actual">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                <span>Enlace</span>
+            </button>
+            <button type="button" class="btn-action-blueprint" onclick="toggleAgente()" title="Abrir / cerrar Asesor Experto de Ventas y Visión IA">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>
+                <span>Asesor IA</span>
+            </button>
             <button type="button" class="btn-action-primary" onclick="toggleModalCotizacion()" style="display:flex; align-items:center; gap:6px; padding:6px 12px;">
-                🛒 Proforma (<span id="badge-cotizacion-count">0</span>)
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+                <span>Proforma</span>
+                <span class="header-cart-badge" id="badge-cotizacion-count">0</span>
             </button>
         </div>
     </header>
@@ -65,7 +83,8 @@
                         <div id="omnibar-dropdown" class="omnibar-dropdown" style="display:none;"></div>
                     </div>
                     <button type="button" class="btn-action-blueprint omnibar-scan-btn" onclick="abrirEscanerFotoIA()" title="Pega (Ctrl+V) o sube foto de WhatsApp: Tarjeta de Propiedad VIN, Etiqueta OEM o Pieza">
-                        📸 Escáner Foto / VIN
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+                        <span>Escáner Foto / VIN</span>
                     </button>
                 </div>
                 <div class="recent-vins-bar" id="recent-vins-wrap"></div>
@@ -77,16 +96,25 @@
             <!-- PESTAÑAS PRINCIPALES -->
             <div class="workspace-tabs">
                 <button class="tab-nav-btn active" data-tab="arbol" onclick="cambiarTab('arbol')">Catálogo EPC</button>
-                <button class="tab-nav-btn" data-tab="kits" onclick="cambiarTab('kits')">⚡ Kits Rápidos</button>
+                <button class="tab-nav-btn" data-tab="kits" onclick="cambiarTab('kits')">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                    Kits Rápidos
+                </button>
                 <button class="tab-nav-btn" data-tab="lista" onclick="cambiarTab('lista')">Lista por VIN</button>
                 <button class="tab-nav-btn" data-tab="buscar" id="tab-nav-buscar" onclick="cambiarTab('buscar')">Búsqueda Global</button>
                 <button class="tab-nav-btn" data-tab="inventario" onclick="cambiarTab('inventario')">Modelos</button>
                 <button class="tab-nav-btn" data-tab="tabla-maestra" onclick="cambiarTab('tabla-maestra')">Tabla Maestra (84k)</button>
 
-                <div style="margin-left: auto; display: flex; align-items: center; gap: 5px;" id="controles-vista-epc">
+                <div style="margin-left: auto; display: flex; align-items: center; gap: 6px;" id="controles-vista-epc">
                     <div class="view-mode-switch" title="Alternar entre Mosaico Visual con Planos y Árbol Clásico">
-                        <button type="button" id="btn-modo-mosaico" class="vmode-btn active" onclick="cambiarModoCatalogo('mosaico')">🗂️ Tarjetas</button>
-                        <button type="button" id="btn-modo-arbol" class="vmode-btn" onclick="cambiarModoCatalogo('arbol')">🌳 Árbol</button>
+                        <button type="button" id="btn-modo-mosaico" class="vmode-btn active" onclick="cambiarModoCatalogo('mosaico')">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
+                            Tarjetas
+                        </button>
+                        <button type="button" id="btn-modo-arbol" class="vmode-btn" onclick="cambiarModoCatalogo('arbol')">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M7 12h14M10 18h11"/></svg>
+                            Árbol
+                        </button>
                     </div>
                     <button class="btn-copy" id="btn-tree-expand" style="display:none;" onclick="expandirTodo()" title="Expandir todos los sistemas">+</button>
                     <button class="btn-copy" id="btn-tree-collapse" style="display:none;" onclick="colapsarTodo()" title="Colapsar todos los sistemas">−</button>
@@ -335,7 +363,8 @@
 
     <!-- COPILOT ESPECIALISTA IA FOTON -->
     <button id="agente-launcher" onclick="toggleAgente()">
-        <span>🤖 Asesor Ventas IA FOTON</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>
+        <span>Asesor IA FOTON</span>
     </button>
 
     <div id="agente-panel">
@@ -391,9 +420,9 @@
 
     <div id="toast-container"></div>
 
-    <script src="/static/js/core.js?v=12"></script>
-    <script src="/static/js/flota-arbol.js?v=12"></script>
-    <script src="/static/js/detalle-visor.js?v=12"></script>
-    <script src="/static/js/cotizador-agente.js?v=12"></script>
+    <script src="/static/js/core.js?v=13"></script>
+    <script src="/static/js/flota-arbol.js?v=13"></script>
+    <script src="/static/js/detalle-visor.js?v=13"></script>
+    <script src="/static/js/cotizador-agente.js?v=13"></script>
 </body>
 </html>

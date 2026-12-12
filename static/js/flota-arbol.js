@@ -291,12 +291,12 @@ function renderBarraVehiculo(info) {
         </div>
         <div id="vspec-crm-editor" style="display:none; width:100%; padding-top:6px; border-top:1px dashed var(--border-subtle);"></div>
         <div class="vspec-kits-strip">
-            <span style="font-size:10.5px; font-weight:700; color:var(--amber-400); text-transform:uppercase; margin-right:4px;">⚡ Kits Rápidos:</span>
-            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('filtros')">🛢️ Filtros y Afinamiento</button>
-            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('embrague')">🔧 Kit Embrague</button>
-            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('frenos')">🛑 Frenos</button>
-            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('refrigeracion')">🌡️ Refrigeración y Correas</button>
-            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('suspension')">🔩 Suspensión y Dirección</button>
+            <span style="font-size:10px; font-weight:700; color:var(--amber-400); text-transform:uppercase; letter-spacing:0.05em; margin-right:4px;">Kits Rápidos:</span>
+            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('filtros')">Filtros y Afinamiento</button>
+            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('embrague')">Kit Embrague</button>
+            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('frenos')">Frenos</button>
+            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('refrigeracion')">Refrigeración y Correas</button>
+            <button type="button" class="kit-quick-chip" onclick="abrirKitRapido('suspension')">Suspensión y Dirección</button>
         </div>
     `;
 }

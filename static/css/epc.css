@@ -1516,3 +1516,283 @@ body.theme-light .compat-pill-btn { color: #1d4ed8; }
     font-weight: 800;
     color: var(--amber-400);
 }
+
+/* ============================================================================
+   FOTON EPC STUDIO v3.0 — DESIGN SYSTEM ENTERPRISE (LINEAR / VERCEL GRADE)
+   ============================================================================ */
+:root {
+    --bg-canvas: #090a0f;
+    --bg-surface: #0f1118;
+    --bg-elevated: #161923;
+    --bg-card: #1c202d;
+    --border-subtle: rgba(255, 255, 255, 0.075);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+}
+
+body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    font-variant-numeric: tabular-nums;
+}
+
+header.enterprise-header {
+    height: 46px;
+    background: rgba(15, 17, 24, 0.92);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0 14px;
+}
+
+.brand-divider {
+    width: 1px;
+    height: 16px;
+    background: var(--border-strong);
+    margin: 0 2px;
+}
+
+.brand-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--text-primary);
+}
+
+.brand-version {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--amber-400);
+    margin-left: 3px;
+}
+
+.badge-system {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    background: rgba(16, 185, 129, 0.08);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.22);
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #10b981;
+    box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
+}
+
+.btn-ghost-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    padding: 5px 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.btn-ghost-icon:hover {
+    background: var(--bg-elevated);
+    border-color: var(--border-subtle);
+    color: var(--text-primary);
+}
+
+.header-vin-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 11px;
+}
+.header-vin-pill .pill-label {
+    color: var(--text-muted);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+}
+.header-vin-pill .pill-value {
+    color: var(--amber-400);
+    font-family: var(--font-mono);
+    font-weight: 700;
+}
+
+.header-cart-badge {
+    background: rgba(9, 10, 15, 0.28);
+    color: #090b10;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 999px;
+}
+
+.btn-action-blueprint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(59, 130, 246, 0.12);
+    border: 1px solid rgba(59, 130, 246, 0.32);
+    color: #93c5fd;
+    padding: 5px 11px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.btn-action-blueprint:hover {
+    background: rgba(59, 130, 246, 0.22);
+    border-color: rgba(96, 165, 250, 0.6);
+    color: #ffffff;
+}
+
+.btn-action-primary {
+    border-radius: 6px;
+    font-weight: 700;
+    font-size: 12px;
+    transition: all 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* OMNIBAR Y TOOLBAR MÁS LIMPIOS */
+.workspace-toolbar {
+    padding: 8px 14px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    gap: 6px;
+}
+
+.input-glass {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.input-glass:focus {
+    border-color: rgba(245, 158, 11, 0.55);
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.12);
+}
+
+/* PESTAÑAS Y SWITCH DE VISTA */
+.workspace-tabs {
+    padding: 0 14px;
+    gap: 2px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+}
+.tab-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 8px 11px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    border-bottom: 2px solid transparent;
+    transition: color 0.15s ease, border-color 0.15s ease;
+}
+.tab-nav-btn:hover { color: var(--text-primary); }
+.tab-nav-btn.active {
+    color: var(--amber-400);
+    font-weight: 600;
+    border-bottom-color: var(--amber-400);
+}
+
+.view-mode-switch {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 2px;
+}
+.vmode-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: 4px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+/* TARJETAS DE MOSAICO REFINADAS */
+.mosaic-grid {
+    gap: 12px;
+    padding: 14px;
+}
+.mosaic-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 12px;
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.mosaic-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(245, 158, 11, 0.45);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+}
+.mosaic-preview-frame {
+    background: #f8fafc;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 7px;
+}
+.mosaic-sub-tag {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    font-size: 10.5px;
+    padding: 2px 7px;
+}
+
+/* BARRA DE VEHÍCULO COMPACTA */
+.vehicle-spec-bar {
+    padding: 8px 14px;
+    gap: 6px 12px;
+    background: rgba(15, 17, 24, 0.7);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+/* TEMA CLARO INDUSTRIAL STUDIO */
+body.theme-light {
+    --bg-canvas: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-elevated: #f1f5f9;
+    --bg-card: #e2e8f0;
+    --border-subtle: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.18);
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+}
+body.theme-light header.enterprise-header {
+    background: rgba(255, 255, 255, 0.92);
+}
+body.theme-light .btn-ghost-icon:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+}
+body.theme-light .btn-action-blueprint {
+    background: rgba(37, 99, 235, 0.08);
+    border-color: rgba(37, 99, 235, 0.25);
+    color: #1d4ed8;
+}
+body.theme-light .btn-action-blueprint:hover {
+    background: #2563eb;
+    color: #ffffff;
+}
+body.theme-light .mosaic-card:hover {
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+}
